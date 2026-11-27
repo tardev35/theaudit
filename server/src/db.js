@@ -1,0 +1,162 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import { config, DEFAULT_BRANDS } from './config.js';
+
+fs.mkdirSync(path.dirname(config.dbPath), { recursive: true });
+
+export const db = new Database(config.dbPath);
+db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
+db.pragma('busy_timeout = 5000');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS brands (
+  code    TEXT PRIMARY KEY,
+  name    TEXT,
+  aliases TEXT NOT NULL DEFAULT '',          -- comma separated, e.g. 'TDD'
+  active  INTEGER NOT NULL DEFAULT 1,
+  sort    INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS users (
+  id            INTEGER PRIMARY KEY,
+  username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  display_name  TEXT,
+  role          TEXT NOT NULL CHECK (role IN ('admin','auditor','viewer')),
+  password_hash TEXT NOT NULL,
+  active        INTEGER NOT NULL DEFAULT 1,
+  created_at    TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  last_login_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS import_batches (
+  id          INTEGER PRIMARY KEY,
+  source      TEXT NOT NULL,                 -- gsheet | xlsx | csv | paste | api
+  source_name TEXT,                          -- file name or sheet tab name
+  source_key  TEXT,                          -- 'BRAND|YYYY-MM-DD' for per-tab imports (replace scope)
+  brand       TEXT,
+  audit_date  TEXT,
+  shift       TEXT,
+  title       TEXT,
+  row_count   INTEGER NOT NULL DEFAULT 0,
+  inserted    INTEGER NOT NULL DEFAULT 0,
+  updated     INTEGER NOT NULL DEFAULT 0,
+  removed     INTEGER NOT NULL DEFAULT 0,
+  errors      TEXT,                          -- JSON array of strings
+  created_by  TEXT,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS transactions (
+  id             INTEGER PRIMARY KEY,
+  row_key        TEXT NOT NULL UNIQUE,       -- stable hash -> re-imports upsert instead of duplicating
+  batch_id       INTEGER REFERENCES import_batches(id) ON DELETE SET NULL,
+  source_key     TEXT,
+  brand          TEXT NOT NULL,
+  department     TEXT NOT NULL,              -- deposit | withdraw | marketing | other
+  txn_type       TEXT NOT NULL,              -- ฝาก | ถอน | โอนทุน | ...
+  txn_at         TEXT NOT NULL,              -- 'YYYY-MM-DD HH:MM:SS' local time, as written in the sheet
+  txn_date       TEXT NOT NULL,              -- 'YYYY-MM-DD'
+  account_code   TEXT,
+  wallet_account TEXT,
+  system_amount  REAL,
+  slip_amount    REAL,
+  slip_info      TEXT,
+  clip_amount    REAL,
+  amount         REAL,                       -- COALESCE(system, slip, clip) for totals
+  username       TEXT,
+  customer_name  TEXT,
+  channel        TEXT,
+  result         TEXT NOT NULL CHECK (result IN ('MATCH','REVIEW','VIOLATION')),
+  result_label   TEXT NOT NULL,              -- label exactly as in the sheet, e.g. 'ไม่ได้โอน'
+  detail         TEXT,
+  extra          TEXT,                       -- JSON of unmapped columns
+  case_status    TEXT CHECK (case_status IN ('open','checking','resolved')),
+  case_note      TEXT,
+  case_by        TEXT,
+  case_at        TEXT,
+  created_at     TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  updated_at     TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_txn_date_brand ON transactions(txn_date, brand);
+CREATE INDEX IF NOT EXISTS ix_txn_dept_date  ON transactions(department, txn_date);
+CREATE INDEX IF NOT EXISTS ix_txn_case       ON transactions(case_status, txn_date);
+CREATE INDEX IF NOT EXISTS ix_txn_source     ON transactions(source_key);
+CREATE INDEX IF NOT EXISTS ix_txn_batch      ON transactions(batch_id);
+
+CREATE TABLE IF NOT EXISTS accounts (
+  id           INTEGER PRIMARY KEY,
+  account_code TEXT NOT NULL UNIQUE,
+  brand        TEXT NOT NULL,                -- raw text from Master Mapping, may be 'SM / WE'
+  wallet       TEXT,
+  owner        TEXT,
+  status       TEXT,                         -- หลัก | สำรอง | ห้ามใช้
+  note         TEXT,
+  updated_at   TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS rules (
+  id        INTEGER PRIMARY KEY,
+  sort      INTEGER NOT NULL,
+  name      TEXT NOT NULL,
+  condition TEXT,
+  result    TEXT
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT
+);
+
+CREATE TABLE IF NOT EXISTS activity_log (
+  id     INTEGER PRIMARY KEY,
+  at     TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  actor  TEXT,
+  action TEXT NOT NULL,
+  detail TEXT
+);
+`);
+
+// Seed the brand list once; never overwrite edits made in Settings.
+const insertBrand = db.prepare(
+  'INSERT OR IGNORE INTO brands (code, aliases, sort) VALUES (?, ?, ?)',
+);
+DEFAULT_BRANDS.forEach(([code, ...aliases], i) => insertBrand.run(code, aliases.join(','), i));
+
+export function getSetting(key, fallback = null) {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+  return row ? row.value : fallback;
+}
+
+export function setSetting(key, value) {
+  db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+  ).run(key, value == null ? null : String(value));
+}
+
+export function logActivity(actor, action, detail) {
+  db.prepare('INSERT INTO activity_log (actor, action, detail) VALUES (?, ?, ?)').run(
+    actor || 'system',
+    action,
+    typeof detail === 'string' ? detail : JSON.stringify(detail ?? null),
+  );
+}
+
+/** Map any brand spelling (code or alias, any case) to the canonical brand code, or null. */
+export function brandResolver() {
+  const map = new Map();
+  for (const b of db.prepare('SELECT code, aliases FROM brands').all()) {
+    map.set(b.code.toUpperCase(), b.code);
+    for (const a of b.aliases.split(',').map((s) => s.trim()).filter(Boolean)) {
+      map.set(a.toUpperCase(), b.code);
+    }
+  }
+  return (value) => map.get(String(value ?? '').trim().toUpperCase()) ?? null;
+}

@@ -1,0 +1,199 @@
+# Central Audit API
+
+Base URL: `/api` (server on port 4000; Vite dev server proxies `/api` to it).
+All responses are JSON. Errors return a non-2xx status with `{ "error": "ข้อความภาษาไทย" }`.
+`401` means not logged in (client should show the login page). `403` means the role is not allowed.
+
+Auth is a session cookie (`ac_session`, httpOnly) set by `POST /api/auth/login`.
+Import endpoints also accept `Authorization: Bearer <IMPORT_TOKEN>` (for scripts / Claude in Chrome).
+
+Roles: `viewer` = read only · `auditor` = viewer + imports + case updates · `admin` = everything (users, settings, brands, deleting import batches).
+
+## Common query filters
+
+| param | meaning |
+|---|---|
+| `brand` | brand code (`SF`, `TD`, …). Empty / missing = all brands |
+| `from`, `to` | `YYYY-MM-DD`, inclusive. Dates are local (Asia/Bangkok) strings, never converted |
+
+## Types
+
+```ts
+type Result = 'MATCH' | 'REVIEW' | 'VIOLATION'
+type CaseStatus = 'open' | 'checking' | 'resolved' | null   // null for MATCH rows
+type Department = 'deposit' | 'withdraw' | 'marketing' | 'other'
+
+type User = { id: number, username: string, display_name: string | null, role: 'admin' | 'auditor' | 'viewer' }
+type Brand = { code: string, name: string | null, aliases: string, active: 0 | 1, sort: number }
+
+type Txn = {
+  id: number, brand: string, department: Department,
+  txn_type: string,            // 'ฝาก' | 'ถอน' | 'โอนทุน' (other raw values possible)
+  txn_at: string,              // 'YYYY-MM-DD HH:MM:SS'
+  txn_date: string,            // 'YYYY-MM-DD'
+  account_code: string | null, // รหัสบัญชี e.g. 'TW-เอ-สมหญิง-1234'
+  wallet_account: string | null, // บัญชี TrueMoney e.g. '*1234 เอ (สมหญิง ตัวอย่าง)'
+  system_amount: number | null,  // ยอดระบบ
+  slip_amount: number | null,    // ยอดในสลิป Telegram
+  slip_info: string | null,      // เวลาสลิป / บัญชีผู้โอน
+  clip_amount: number | null,    // ยอดในคลิป
+  amount: number | null,         // system ?? slip ?? clip
+  username: string | null, customer_name: string | null,
+  channel: string | null,        // ช่องทาง / คิว e.g. 'TrueWallet', 'โอนมือ / SFWD02'
+  result: Result,
+  result_label: string,          // label as written in the sheet; may differ from result, e.g. 'ไม่ได้โอน' (result REVIEW)
+  detail: string | null,         // รายละเอียด (auditor's explanation)
+  extra: Record<string, string> | null,
+  case_status: CaseStatus, case_note: string | null, case_by: string | null, case_at: string | null,
+  batch_id: number | null, source_key: string | null,
+  account_status: string | null  // status of account_code in Master Mapping: 'หลัก' | 'สำรอง' | 'ห้ามใช้' | null (not in mapping)
+}
+```
+
+## Auth & meta
+
+| method | path | body | response |
+|---|---|---|---|
+| POST | `/auth/login` | `{ username, password }` | `{ user: User }` |
+| POST | `/auth/logout` | – | `{ ok: true }` |
+| GET | `/auth/me` | – | `{ user: User }` or 401 |
+| POST | `/auth/password` | `{ currentPassword, newPassword }` | `{ ok: true }` |
+| GET | `/meta` | – | `{ user: User, brands: Brand[] (active only, sorted), latestDate: 'YYYY-MM-DD' \| null, openCases: number }` |
+
+`latestDate` = newest `txn_date` in the database; use it as the default date filter. `openCases` = count of `case_status IN ('open','checking')` across all dates/brands (sidebar badge).
+
+## Dashboard
+
+`GET /stats/overview?brand&from&to`
+
+```ts
+{
+  range: { from, to, prevFrom, prevTo },          // prev = same-length period right before `from`
+  totals: {
+    total, match, review, violation, openCases,
+    depositCount, withdrawCount, capitalCount,      // capital = 'โอนทุน'
+    depositAmount, withdrawAmount, capitalAmount,   // sums of system_amount (capital: amount)
+    exceptionAmount                                 // sum of amount where result <> 'MATCH'
+  },
+  prev: { total, match, review, violation },
+  departments: [{ key: Department, total, match, review, violation }],   // always all 4 keys
+  trend: [{ date, total, match, review, violation }],  // 7 days ending at `to`, or the whole range if longer (max 62 days); zero-filled
+  brands: [{ brand, total, match, review, violation, depositCount, withdrawCount,
+             depositAmount, withdrawAmount, firstAt, lastAt, accounts }],   // brands with data in range, sorted by brand sort order
+  latestExceptions: Txn[]                          // newest 8 rows with result <> 'MATCH'
+}
+```
+
+## Transactions
+
+`GET /transactions` — filters: common + 
+`department`, `type` (txn_type), `result` (comma list, e.g. `REVIEW,VIOLATION`), `exceptions=1` (result <> MATCH),
+`case` (comma list of open/checking/resolved), `q` (search username / customer / account / wallet / detail / slip_info),
+`account` (exact account_code; `__none__` = empty), `channel` (exact), `page` (1-based), `pageSize` (≤ 500, default 50),
+`sort` (`txn_at` | `brand` | `amount` | `system_amount` | `clip_amount` | `result` | `case_status`), `dir` (`asc` | `desc`; default `txn_at asc`).
+`from`/`to` are optional here (omit both = all dates).
+
+```ts
+{
+  rows: Txn[], total, page, pageSize,
+  summary: { total, match, review, violation, systemAmount, clipAmount },   // over all filtered rows, not just the page
+  facets: { accounts: [{ value, count }], channels: [{ value, count }], types: [{ value, count }] }
+          // computed with brand/date/department filters only, for filter dropdowns
+}
+```
+
+| method | path | body | response |
+|---|---|---|---|
+| GET | `/transactions/export?<same filters>` | – | `text/csv` (UTF-8 BOM, opens in Excel) |
+| GET | `/transactions/:id` | – | `Txn` |
+| PATCH | `/transactions/:id` | `{ case_status?, case_note? }` | `Txn` (auditor+) |
+| POST | `/transactions/bulk-case` | `{ ids: number[], case_status, case_note? }` | `{ updated: number }` (auditor+) |
+
+Only non-MATCH rows have a case. Setting `case_status` on a MATCH row returns 400.
+
+## Audit API (auditor+ or Bearer IMPORT_TOKEN)
+
+Direct writes from the audit team's Claude, replacing the Google Sheet. Full contract (Thai, for the team): `docs/AUDIT-API.md`.
+
+| method | path | body / response |
+|---|---|---|
+| POST | `/audit/results` | `{ brand, date, shift?, mode?: 'upsert' \| 'replace', title?, dryRun?, rows: object[] }` → `ImportResult`. `replace` scope = `brand\|date[\|shift]` |
+| GET | `/audit/results?brand&date&result?&limit?` | → `{ brand, date, total, rows: Txn[] }` |
+| PUT | `/audit/accounts` | `{ mode?, accounts: [{ account_code, brand, wallet, owner, status, note }], dryRun? }` → `ImportResult` (kind accounts) |
+| PUT | `/audit/rules` | `{ rules: [{ name, condition, result }], dryRun? }` → `ImportResult` (kind rules; replaces all) |
+| GET | `/audit/reference` | → `{ brands, accounts, rules, results }` |
+
+Row keys may be field names (`txn_at`, `system_amount`, …) or Thai sheet headers, mixed freely.
+Compact form: `columns: string[]` + `rows: any[][]` (each row an array in column order) — what the team's Claude uses, sent in batches of ≤ 100 rows with `mode: 'upsert'`.
+In a replace-scope import (sheet tab or `mode: 'replace'`), if any row fails to parse, nothing is removed (warning added).
+
+## Imports (auditor+ or Bearer IMPORT_TOKEN)
+
+| method | path | body | notes |
+|---|---|---|---|
+| POST | `/imports/gsheet` | `{ url?, dryRun? }` | Downloads the Google Sheet (must be shared "anyone with the link"). `url` defaults to the saved setting |
+| POST | `/imports/workbook?filename=&dryRun=1` | raw file bytes, `Content-Type: application/octet-stream` | `.xlsx` / `.xls` / `.csv`; max 50 MB |
+| POST | `/imports/table` | `{ table?: string[][], rows?: object[], source?: 'paste' \| 'csv' \| 'api', sourceName?, defaultBrand?, date?, dryRun? }` | `table` = cells incl. header row (title rows above it are fine). `rows` = objects keyed by header names (Thai or English field names) |
+
+Workbook rules: a tab named `<BRAND> <DD-MM>` (e.g. `SF 21-11`, `TDD 21-11`) is one brand-day. Re-importing the same brand-day
+**replaces** it: rows are upserted by a stable key, rows no longer in the tab are removed, case status/notes are kept.
+Tab `Master Mapping` → accounts whitelist, tab `Rule Setting` → rules. Other tabs (e.g. `Dashboard`) are skipped.
+
+```ts
+type ImportResult = {
+  dryRun: boolean,
+  sheets: [{
+    name: string,                                   // tab name or file name
+    kind: 'transactions' | 'accounts' | 'rules' | 'skipped',
+    brand: string | null, date: string | null, shift: string | null, title: string | null,
+    rows: number,                                   // parsed rows (or accounts/rules count)
+    counts: { match, review, violation },
+    inserted, updated, unchanged, removed,          // 0 when dryRun; updated = existing rows whose verdict/detail changed
+    errors: string[], warnings: string[],
+    sample: Txn-like[],                             // first 20 normalized rows (dryRun only)
+    batchId: number | null
+  }],
+  totals: { rows, inserted, updated, unchanged, removed, errors }
+}
+```
+
+| method | path | response |
+|---|---|---|
+| GET | `/imports?page&pageSize` | `{ rows: Batch[], total }` |
+| DELETE | `/imports/:id` (admin) | `{ deleted: number }` — removes the batch and the rows currently attributed to it |
+
+```ts
+type Batch = { id, source, source_name, source_key, brand, audit_date, shift, title, row_count, inserted, updated, removed,
+               errors: string[], created_by, created_at, current_rows, match, review, violation }
+```
+
+## Reports (all support `&format=csv`)
+
+| path | response rows |
+|---|---|
+| `/reports/brands?from&to&department` | `{ brand, total, match, review, violation, depositCount, depositAmount, withdrawCount, withdrawAmount, capitalAmount, exceptionAmount, openCases }` |
+| `/reports/daily?brand&from&to&department` | `{ date, total, match, review, violation, depositAmount, withdrawAmount }` |
+| `/reports/accounts?brand&from&to` | `{ account_code, wallet_account, brand, total, depositCount, depositAmount, withdrawCount, withdrawAmount, match, review, violation, mappingStatus, mappingBrand }` |
+
+Response shape: `{ rows: [...] }`.
+
+## Users (admin)
+
+| method | path | body |
+|---|---|---|
+| GET | `/users` | → `{ rows: [{ id, username, display_name, role, active, created_at, last_login_at }] }` |
+| POST | `/users` | `{ username, display_name?, role, password }` (password ≥ 8 chars) |
+| PATCH | `/users/:id` | `{ display_name?, role?, active?, password? }` |
+| DELETE | `/users/:id` | cannot delete yourself or the last admin |
+
+## Settings & reference data
+
+| method | path | body / response |
+|---|---|---|
+| GET | `/settings` | → `{ gsheetUrl, syncIntervalMin, lastSyncAt, lastSyncSummary, lastSyncError, importTokenConfigured }` |
+| PUT | `/settings` (admin) | `{ gsheetUrl?, syncIntervalMin? }` (0 = auto-sync off) |
+| GET | `/brands` | → `{ rows: Brand[] }` (all, incl. inactive) |
+| PATCH | `/brands/:code` (admin) | `{ name?, aliases?, active? }` |
+| GET | `/accounts` | → `{ rows: [{ id, account_code, brand, wallet, owner, status, note, updated_at }] }` |
+| GET | `/rules` | → `{ rows: [{ id, sort, name, condition, result }] }` |
+| GET | `/activity?page&pageSize` | → `{ rows: [{ id, at, actor, action, detail }], total }` |

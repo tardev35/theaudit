@@ -1,0 +1,534 @@
+// Import pipeline: workbook / table -> normalized records -> upsert into SQLite.
+import * as XLSX from 'xlsx';
+import { db, brandResolver, logActivity, setSetting, getSetting } from './db.js';
+import { normalizeTable, normHeader, mapHeaders, rowKeyBase, rowKey, ROW_KEY_VERSION } from './normalize.js';
+import { HttpError } from './http.js';
+
+// "SF 21-11", "TDD 21-11", "KB 2-12"
+const BRAND_TAB = /^\s*([A-Za-z]{1,6})\s+(\d{1,2})-(\d{1,2})\s*$/;
+const SAMPLE_SIZE = 20;
+
+const upsertSql = db.prepare(`
+INSERT INTO transactions (
+  row_key, batch_id, source_key, brand, department, txn_type, txn_at, txn_date,
+  account_code, wallet_account, system_amount, slip_amount, slip_info, clip_amount, amount,
+  username, customer_name, channel, result, result_label, detail, extra, case_status
+) VALUES (
+  @row_key, @batch_id, @source_key, @brand, @department, @txn_type, @txn_at, @txn_date,
+  @account_code, @wallet_account, @system_amount, @slip_amount, @slip_info, @clip_amount, @amount,
+  @username, @customer_name, @channel, @result, @result_label, @detail, @extra,
+  CASE WHEN @result = 'MATCH' THEN NULL ELSE 'open' END
+)
+ON CONFLICT(row_key) DO UPDATE SET
+  batch_id = excluded.batch_id,
+  source_key = COALESCE(excluded.source_key, transactions.source_key),
+  department = excluded.department,
+  -- fields auditors fill in / correct while re-auditing (not part of row_key)
+  account_code = excluded.account_code,
+  wallet_account = excluded.wallet_account,
+  slip_amount = excluded.slip_amount,
+  slip_info = excluded.slip_info,
+  clip_amount = excluded.clip_amount,
+  amount = excluded.amount,
+  customer_name = excluded.customer_name,
+  result = excluded.result,
+  result_label = excluded.result_label,
+  detail = excluded.detail,
+  extra = excluded.extra,
+  -- keep the auditor's case work; re-open only when a MATCH row turns into an exception
+  case_status = CASE
+    WHEN excluded.result = 'MATCH' THEN NULL
+    WHEN transactions.case_status IS NULL THEN 'open'
+    ELSE transactions.case_status END,
+  updated_at = datetime('now','localtime')
+`);
+const CHANGE_FIELDS = [
+  'department', 'account_code', 'wallet_account', 'slip_amount', 'slip_info', 'clip_amount', 'amount',
+  'customer_name', 'result', 'result_label', 'detail', 'extra',
+];
+const existingSql = db.prepare(`SELECT ${CHANGE_FIELDS.join(', ')} FROM transactions WHERE row_key = ?`);
+
+/**
+ * Recompute stored row_keys when the key definition (normalize.rowKeyBase) changes, so existing rows
+ * — and the case work attached to them — keep matching the sheet. Runs once per ROW_KEY_VERSION.
+ */
+export function migrateRowKeys() {
+  if (getSetting('row_key_version') === ROW_KEY_VERSION) return;
+  const rows = db
+    .prepare(
+      `SELECT id, brand, txn_at, txn_type, system_amount, username, channel, clip_amount, slip_amount, account_code
+       FROM transactions ORDER BY id`,
+    )
+    .all();
+  db.transaction(() => {
+    const seen = new Map();
+    const tmp = db.prepare("UPDATE transactions SET row_key = 'migrating:' || id WHERE id = ?");
+    const set = db.prepare('UPDATE transactions SET row_key = ? WHERE id = ?');
+    for (const r of rows) tmp.run(r.id);
+    for (const r of rows) {
+      const base = rowKeyBase(r);
+      const n = (seen.get(base) || 0) + 1;
+      seen.set(base, n);
+      set.run(rowKey(base, n), r.id);
+    }
+    setSetting('row_key_version', ROW_KEY_VERSION);
+  })();
+  if (rows.length) console.log(`[db] row_key v${ROW_KEY_VERSION}: re-keyed ${rows.length} rows`);
+}
+
+function countResults(records) {
+  const counts = { match: 0, review: 0, violation: 0 };
+  for (const r of records) counts[r.result.toLowerCase()]++;
+  return counts;
+}
+
+function emptySheetResult(name, kind) {
+  return {
+    name, kind, brand: null, date: null, shift: null, title: null, rows: 0,
+    counts: { match: 0, review: 0, violation: 0 },
+    inserted: 0, updated: 0, unchanged: 0, removed: 0, errors: [], warnings: [], sample: [], batchId: null,
+  };
+}
+
+/**
+ * Import one table of transactions (one sheet tab, one CSV, one paste, one API call).
+ * opts: { name, source, defaultBrand?, date?, shift?, title?, dryRun, actor, resolveBrand,
+ *         replaceScope: false | true (derive 'BRAND|DATE') | string (explicit key) }
+ */
+function importTransactionsTable(table, opts) {
+  const out = emptySheetResult(opts.name, 'transactions');
+  const norm = normalizeTable(table, {
+    date: opts.date,
+    defaultBrand: opts.defaultBrand,
+    resolveBrand: opts.resolveBrand,
+    headerRow: opts.headerRow,
+  });
+  out.errors = norm.errors;
+  out.warnings = norm.warnings.slice(0, 50);
+  if (norm.warnings.length > 50) out.warnings.push(`… และอีก ${norm.warnings.length - 50} รายการ`);
+  out.title = opts.title || norm.titleInfo.title || null;
+  out.shift = opts.shift || norm.titleInfo.shift || null;
+  const recs = norm.records;
+  out.rows = recs.length;
+  out.counts = countResults(recs);
+
+  const brands = [...new Set(recs.map((r) => r.brand))];
+  const dates = [...new Set(recs.map((r) => r.txn_date))].sort();
+  out.brand = brands.length === 1 ? brands[0] : brands.join(',') || null;
+  out.date = opts.date || norm.titleInfo.date || dates[0] || null;
+
+  // A brand-day is a replace scope: rows that disappeared from the source get removed on re-sync.
+  const sourceKey =
+    typeof opts.replaceScope === 'string'
+      ? opts.replaceScope
+      : opts.replaceScope && brands.length === 1 && out.date
+        ? `${brands[0]}|${out.date}`
+        : null;
+  // If some rows could not be read, we cannot tell "removed from the source" from "unreadable",
+  // so keep everything that is stored and only upsert the readable rows.
+  const allowRemoval = !!sourceKey && norm.errors.length === 0;
+  if (sourceKey && !allowRemoval) {
+    out.warnings.unshift('มีแถวที่อ่านไม่ได้ จึงยังไม่ลบแถวเดิมที่ไม่อยู่ในข้อมูลชุดนี้ — แก้แถวที่ผิดแล้วส่ง/ซิงก์ใหม่');
+  }
+
+  if (opts.dryRun) {
+    out.sample = recs.slice(0, SAMPLE_SIZE).map(({ row_key, ...r }) => ({
+      ...r,
+      extra: r.extra ? JSON.parse(r.extra) : null,
+    }));
+    return out;
+  }
+  if (!recs.length) return out;
+
+  db.transaction(() => {
+    // Diff first: an unchanged re-sync (e.g. auto-sync every few minutes) writes nothing and creates no batch.
+    const changed = [];
+    for (const rec of recs) {
+      const before = existingSql.get(rec.row_key);
+      if (!before) {
+        out.inserted++;
+        changed.push(rec);
+      } else if (CHANGE_FIELDS.some((f) => (before[f] ?? null) !== (rec[f] ?? null))) {
+        out.updated++;
+        changed.push(rec);
+      } else out.unchanged++;
+    }
+    let stale = [];
+    if (allowRemoval) {
+      const keep = new Set(recs.map((r) => r.row_key));
+      stale = db
+        .prepare('SELECT id, row_key FROM transactions WHERE source_key = ?')
+        .all(sourceKey)
+        .filter((r) => !keep.has(r.row_key));
+      out.removed = stale.length;
+    }
+    if (!changed.length && !stale.length) return;
+
+    const batch = db
+      .prepare(
+        `INSERT INTO import_batches (source, source_name, source_key, brand, audit_date, shift, title, row_count,
+                                     inserted, updated, removed, errors, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        opts.source, opts.name, sourceKey, out.brand, out.date, out.shift, out.title, recs.length,
+        out.inserted, out.updated, out.removed, JSON.stringify(out.errors), opts.actor,
+      );
+    out.batchId = Number(batch.lastInsertRowid);
+    // Every row of the tab is attributed to the newest batch that changed it, so deleting that batch
+    // removes the brand-day as a whole.
+    for (const rec of recs) upsertSql.run({ ...rec, batch_id: out.batchId, source_key: sourceKey });
+    const del = db.prepare('DELETE FROM transactions WHERE id = ?');
+    for (const r of stale) del.run(r.id);
+  })();
+  return out;
+}
+
+/** "Master Mapping" tab: brand ↔ TrueMoney account whitelist. */
+function importAccounts(table, { name, dryRun }) {
+  const out = emptySheetResult(name, 'accounts');
+  const hIdx = table.findIndex((r) => (r || []).some((c) => normHeader(c) === 'รหัสบัญชี'));
+  if (hIdx < 0) {
+    out.kind = 'skipped';
+    out.errors.push('ไม่พบหัวคอลัมน์ "รหัสบัญชี"');
+    return out;
+  }
+  const header = table[hIdx].map(normHeader);
+  const col = (n) => header.indexOf(n); // first occurrence = the mapping table (left block)
+  const c = {
+    brand: col('แบรนด์'), code: col('รหัสบัญชี'), wallet: col('บัญชีtruemoney'),
+    owner: col('เจ้าของบัญชี'), status: col('สถานะ'), note: col('หมายเหตุ'),
+  };
+  const rows = [];
+  for (const r of table.slice(hIdx + 1)) {
+    const code = String(r?.[c.code] ?? '').trim();
+    if (!code) continue;
+    const get = (i) => (i >= 0 ? String(r[i] ?? '').trim() || null : null);
+    rows.push({
+      account_code: code, brand: get(c.brand), wallet: get(c.wallet),
+      owner: get(c.owner), status: get(c.status), note: get(c.note),
+    });
+  }
+  return saveAccounts(rows, { out, dryRun, replace: false });
+}
+
+/** Upsert accounts (Master Mapping). replace=true also deletes accounts not in the list. */
+function saveAccounts(input, { out, dryRun, replace }) {
+  const resolveBrand = brandResolver();
+  // "WE" -> "WP", "SM / WE" -> "SM / WP"; unknown codes are kept as written.
+  const canonicalBrands = (text) =>
+    text
+      ? String(text).split(/\s*[/,]\s*/).filter(Boolean).map((b) => resolveBrand(b) || b.toUpperCase()).join(' / ')
+      : null;
+  const clean = (v) => (v == null ? null : String(v).trim() || null);
+  const rows = input.map((a) => ({
+    account_code: String(a.account_code).trim(),
+    brand: canonicalBrands(clean(a.brand)) || '-',
+    wallet: clean(a.wallet), owner: clean(a.owner), status: clean(a.status), note: clean(a.note),
+  }));
+  out.rows = rows.length;
+  if (dryRun) {
+    out.sample = rows.slice(0, SAMPLE_SIZE);
+    return out;
+  }
+  db.transaction(() => {
+    const up = db.prepare(`
+      INSERT INTO accounts (account_code, brand, wallet, owner, status, note, updated_at)
+      VALUES (@account_code, @brand, @wallet, @owner, @status, @note, datetime('now','localtime'))
+      ON CONFLICT(account_code) DO UPDATE SET brand = excluded.brand, wallet = excluded.wallet,
+        owner = excluded.owner, status = excluded.status, note = excluded.note, updated_at = excluded.updated_at`);
+    const exists = db.prepare('SELECT 1 FROM accounts WHERE account_code = ?');
+    for (const row of rows) {
+      const existed = exists.get(row.account_code);
+      up.run(row);
+      existed ? out.updated++ : out.inserted++;
+    }
+    if (replace) {
+      const keep = new Set(rows.map((r) => r.account_code));
+      const del = db.prepare('DELETE FROM accounts WHERE id = ?');
+      for (const a of db.prepare('SELECT id, account_code FROM accounts').all()) {
+        if (!keep.has(a.account_code)) {
+          del.run(a.id);
+          out.removed++;
+        }
+      }
+    }
+  })();
+  return out;
+}
+
+/** "Rule Setting" tab: the rule table (กฎ / เงื่อนไข / ผลตรวจ) up to the next section. */
+function importRules(table, { name, dryRun }) {
+  const out = emptySheetResult(name, 'rules');
+  const hIdx = table.findIndex((r) => normHeader(r?.[0]) === 'กฎ');
+  if (hIdx < 0) {
+    out.kind = 'skipped';
+    out.errors.push('ไม่พบหัวคอลัมน์ "กฎ"');
+    return out;
+  }
+  const rules = [];
+  for (const r of table.slice(hIdx + 1)) {
+    const nameCell = String(r?.[0] ?? '').trim();
+    const cond = String(r?.[1] ?? '').trim();
+    const result = String(r?.[2] ?? '').trim();
+    if (!nameCell && !cond) {
+      if (rules.length) break;
+      continue;
+    }
+    if (!cond && !result) break; // next section title, e.g. "Whitelist ปลายทางโอนทุน"
+    rules.push({ name: nameCell, condition: cond, result });
+  }
+  return saveRules(rules, { out, dryRun });
+}
+
+/** Replace the whole rule list. */
+function saveRules(input, { out, dryRun }) {
+  const rules = input.map((r, i) => ({
+    sort: i + 1,
+    name: String(r.name ?? '').trim(),
+    condition: String(r.condition ?? '').trim() || null,
+    result: String(r.result ?? '').trim() || null,
+  }));
+  out.rows = rules.length;
+  if (dryRun) {
+    out.sample = rules;
+    return out;
+  }
+  db.transaction(() => {
+    out.removed = db.prepare('DELETE FROM rules').run().changes;
+    const ins = db.prepare('INSERT INTO rules (sort, name, condition, result) VALUES (@sort, @name, @condition, @result)');
+    rules.forEach((r) => ins.run(r));
+  })();
+  out.inserted = rules.length;
+  return out;
+}
+
+// ---------------------------------------------------------------- Audit API (direct writes, no sheet)
+
+const API_MAX_ROWS = 20000;
+const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
+
+/**
+ * POST /api/audit/results — the audit team (Claude) writes one brand-day (optionally one shift) directly.
+ * mode 'upsert' (default) adds/updates rows; mode 'replace' = the payload is the complete brand-day(-shift),
+ * so stored rows of that scope that are not in the payload are removed (same semantics as a sheet tab).
+ */
+export function importAuditResults(body, { actor }) {
+  const b = { ...(body || {}) };
+  // Compact form: column names once + rows as arrays (far fewer tokens for Claude to write than objects).
+  if (b.columns !== undefined) {
+    if (!Array.isArray(b.columns) || !b.columns.length || b.columns.some((c) => typeof c !== 'string')) {
+      throw new HttpError(400, 'columns ต้องเป็น array ของชื่อคอลัมน์ (ข้อความ)');
+    }
+    if (!Array.isArray(b.rows)) throw new HttpError(400, 'rows ต้องเป็น array');
+    b.rows = b.rows.map((row, i) => {
+      if (!Array.isArray(row)) throw new HttpError(400, `rows[${i}] ต้องเป็น array เมื่อส่ง columns`);
+      if (row.length > b.columns.length) throw new HttpError(400, `rows[${i}] มี ${row.length} ช่อง แต่ columns มี ${b.columns.length}`);
+      return Object.fromEntries(b.columns.map((c, j) => [c, row[j] ?? null]));
+    });
+  }
+  const resolveBrand = brandResolver();
+  const brand = resolveBrand(b.brand);
+  if (!brand) throw new HttpError(400, `ไม่รู้จักแบรนด์ "${b.brand ?? ''}" — ใช้รหัสแบรนด์ เช่น SF, TD หรือ alias ที่ตั้งไว้`);
+  if (!isDate(b.date)) throw new HttpError(400, 'date ต้องเป็นรูปแบบ YYYY-MM-DD (วันที่ของงานตรวจ)');
+  const mode = b.mode ?? 'upsert';
+  if (!['upsert', 'replace'].includes(mode)) throw new HttpError(400, 'mode ต้องเป็น "upsert" หรือ "replace"');
+  if (!Array.isArray(b.rows) || !b.rows.length) throw new HttpError(400, 'rows ต้องเป็น array ที่มีอย่างน้อย 1 แถว');
+  if (b.rows.length > API_MAX_ROWS) throw new HttpError(400, `ส่งได้ไม่เกิน ${API_MAX_ROWS} แถวต่อครั้ง`);
+  const shift = b.shift ? String(b.shift).trim().slice(0, 50) : null;
+
+  // A row may carry its own brand; in one call every row must belong to the requested brand.
+  b.rows.forEach((row, i) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) throw new HttpError(400, `rows[${i}] ต้องเป็น object`);
+    const own = row.brand ?? row['แบรนด์'];
+    if (own != null && own !== '' && resolveBrand(own) !== brand) {
+      throw new HttpError(400, `rows[${i}].brand = "${own}" ไม่ตรงกับ brand ของคำขอ (${brand}) — ส่งแยกทีละแบรนด์`);
+    }
+  });
+
+  const scope = mode === 'replace' ? [brand, b.date, shift].filter(Boolean).join('|') : false;
+  const res = importTransactionsTable(rowsToTable(b.rows), {
+    name: String(b.sourceName || `API ${brand} ${b.date}${shift ? ` ${shift}` : ''}`).slice(0, 200),
+    source: 'api',
+    defaultBrand: brand,
+    date: b.date,
+    shift,
+    title: b.title ? String(b.title).slice(0, 300) : null,
+    dryRun: b.dryRun === true,
+    actor,
+    resolveBrand,
+    replaceScope: scope,
+    headerRow: 0,
+  });
+  const result = summarize([res], b.dryRun === true);
+  if (!result.dryRun) logActivity(actor, 'import', { source: 'api', brand, date: b.date, shift, mode, ...result.totals });
+  return result;
+}
+
+/** PUT /api/audit/accounts — Master Mapping (whitelist). mode 'replace' removes accounts not listed. */
+export function importAccountsApi(body, { actor }) {
+  const b = body || {};
+  if (!Array.isArray(b.accounts) || !b.accounts.length) throw new HttpError(400, 'accounts ต้องเป็น array ที่มีอย่างน้อย 1 รายการ');
+  const mode = b.mode ?? 'upsert';
+  if (!['upsert', 'replace'].includes(mode)) throw new HttpError(400, 'mode ต้องเป็น "upsert" หรือ "replace"');
+  b.accounts.forEach((a, i) => {
+    if (!a || !String(a.account_code ?? '').trim()) throw new HttpError(400, `accounts[${i}].account_code ห้ามว่าง`);
+  });
+  const out = saveAccounts(b.accounts, { out: emptySheetResult('API accounts', 'accounts'), dryRun: b.dryRun === true, replace: mode === 'replace' });
+  if (b.dryRun !== true) logActivity(actor, 'accounts.update', { mode, rows: out.rows, inserted: out.inserted, updated: out.updated, removed: out.removed });
+  return summarize([out], b.dryRun === true, 'accounts');
+}
+
+/** PUT /api/audit/rules — replaces the rule list. */
+export function importRulesApi(body, { actor }) {
+  const b = body || {};
+  if (!Array.isArray(b.rules) || !b.rules.length) throw new HttpError(400, 'rules ต้องเป็น array ที่มีอย่างน้อย 1 รายการ');
+  b.rules.forEach((r, i) => {
+    if (!r || !String(r.name ?? '').trim()) throw new HttpError(400, `rules[${i}].name ห้ามว่าง`);
+  });
+  const out = saveRules(b.rules, { out: emptySheetResult('API rules', 'rules'), dryRun: b.dryRun === true });
+  if (b.dryRun !== true) logActivity(actor, 'rules.update', { rows: out.rows });
+  return summarize([out], b.dryRun === true, 'rules');
+}
+
+function sheetToTable(ws) {
+  return XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '', blankrows: false });
+}
+
+function summarize(sheets, dryRun, kind = 'transactions') {
+  const totals = { rows: 0, inserted: 0, updated: 0, unchanged: 0, removed: 0, errors: 0 };
+  for (const s of sheets) {
+    if (s.kind !== kind) continue;
+    totals.rows += s.rows;
+    totals.inserted += s.inserted;
+    totals.updated += s.updated;
+    totals.unchanged += s.unchanged;
+    totals.removed += s.removed;
+  }
+  totals.errors = sheets.reduce((n, s) => n + s.errors.length, 0);
+  return { dryRun: !!dryRun, sheets, totals };
+}
+
+/** Parse a whole workbook (xlsx / csv bytes). Brand-day tabs, Master Mapping and Rule Setting are recognised. */
+export function importWorkbook(buffer, { filename = 'upload', source = 'xlsx', dryRun = false, actor }) {
+  let wb;
+  try {
+    wb = /\.(csv|tsv|txt)$/i.test(filename)
+      ? XLSX.read(buffer.toString('utf8').replace(/^﻿/, ''), { type: 'string', raw: true })
+      : XLSX.read(buffer, { type: 'buffer', cellDates: false });
+  } catch (e) {
+    throw new HttpError(400, `อ่านไฟล์ไม่ได้: ${e.message}`);
+  }
+  const resolveBrand = brandResolver();
+  const sheets = [];
+  const single = wb.SheetNames.length === 1;
+
+  for (const name of wb.SheetNames) {
+    const table = sheetToTable(wb.Sheets[name]);
+    const tab = name.match(BRAND_TAB);
+    const n = normHeader(name);
+    if (n.startsWith('mastermapping') || n.includes('mapping')) {
+      sheets.push(importAccounts(table, { name, dryRun }));
+    } else if (n.startsWith('rulesetting') || n === 'rules') {
+      sheets.push(importRules(table, { name, dryRun }));
+    } else if (tab || single) {
+      const defaultBrand = tab ? tab[1] : undefined;
+      const res = importTransactionsTable(table, {
+        name: single && !tab ? filename : name,
+        source, defaultBrand, dryRun, actor, resolveBrand,
+        replaceScope: !!tab,
+      });
+      // A tab named like a brand-day but whose header can't be found is still reported, not silently skipped.
+      sheets.push(res);
+    } else {
+      sheets.push({ ...emptySheetResult(name, 'skipped') });
+    }
+  }
+  const result = summarize(sheets, dryRun);
+  const { inserted, updated, removed } = result.totals;
+  // Quiet auto-syncs that found nothing new stay out of the activity log.
+  if (!dryRun && (actor !== 'auto-sync' || inserted + updated + removed > 0)) {
+    logActivity(actor, 'import', {
+      source, filename, sheets: sheets.filter((s) => s.kind !== 'skipped').length, ...result.totals,
+    });
+  }
+  return result;
+}
+
+/** Import a 2-D table (paste / csv parsed on the client / JSON API). */
+export function importTable(table, { source = 'paste', sourceName, defaultBrand, date, dryRun = false, actor }) {
+  if (!Array.isArray(table) || !table.length) throw new HttpError(400, 'ไม่มีข้อมูลให้นำเข้า');
+  const res = importTransactionsTable(
+    table.map((r) => (Array.isArray(r) ? r.map((c) => (c == null ? '' : c)) : [])),
+    {
+      name: sourceName || (source === 'paste' ? 'วางจากชีท' : source),
+      source, defaultBrand, date, dryRun, actor,
+      resolveBrand: brandResolver(),
+      replaceScope: false,
+    },
+  );
+  const result = summarize([res], dryRun);
+  if (!dryRun) logActivity(actor, 'import', { source, name: res.name, ...result.totals });
+  return result;
+}
+
+/**
+ * Objects -> 2-D table. Keys may be field names (txn_at, system_amount…) or sheet headers (วันเวลาระบบ, ยอดระบบ…),
+ * even mixed between rows; each key is canonicalized to its field name first so both spellings land in one column.
+ */
+export function rowsToTable(rows) {
+  if (!Array.isArray(rows) || !rows.length) throw new HttpError(400, 'ไม่มีข้อมูลให้นำเข้า');
+  const fieldCache = new Map();
+  const fieldOf = (key) => {
+    if (!fieldCache.has(key)) fieldCache.set(key, mapHeaders([key])[0] ?? key);
+    return fieldCache.get(key);
+  };
+  const canon = rows.map((r) => {
+    const out = {};
+    for (const [k, v] of Object.entries(r || {})) {
+      const f = fieldOf(k);
+      if (out[f] == null || out[f] === '') out[f] = v;
+    }
+    return out;
+  });
+  const headers = [...new Set(canon.flatMap((r) => Object.keys(r)))];
+  return [headers, ...canon.map((r) => headers.map((h) => r[h] ?? ''))];
+}
+
+export function googleSheetExportUrl(url) {
+  const m = String(url || '').match(/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9_-]{20,})/);
+  if (!m) throw new HttpError(400, 'ลิงก์ Google Sheet ไม่ถูกต้อง');
+  // Build the URL ourselves so the server only ever fetches docs.google.com.
+  return `https://docs.google.com/spreadsheets/d/${m[1]}/export?format=xlsx`;
+}
+
+let syncRunning = false;
+
+export async function importGoogleSheet({ url, dryRun = false, actor }) {
+  const sheetUrl = url || getSetting('gsheet_url');
+  if (!sheetUrl) throw new HttpError(400, 'ยังไม่ได้ตั้งค่าลิงก์ Google Sheet');
+  const exportUrl = googleSheetExportUrl(sheetUrl);
+  if (!dryRun) {
+    if (syncRunning) throw new HttpError(409, 'กำลังซิงก์อยู่ กรุณารอสักครู่');
+    syncRunning = true;
+  }
+  try {
+    const res = await fetch(exportUrl, { redirect: 'follow', signal: AbortSignal.timeout(60_000) });
+    const type = res.headers.get('content-type') || '';
+    if (!res.ok || !type.includes('spreadsheetml')) {
+      throw new HttpError(
+        400,
+        'ดาวน์โหลดชีทไม่ได้ — ตรวจสอบว่าแชร์แบบ "ทุกคนที่มีลิงก์ดูได้" (Anyone with the link: Viewer)',
+      );
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    const result = importWorkbook(buf, { filename: 'Google Sheet', source: 'gsheet', dryRun, actor });
+    if (!dryRun) {
+      setSetting('last_sync_at', new Date().toISOString());
+      setSetting('last_sync_summary', JSON.stringify({ ...result.totals, by: actor }));
+    }
+    return result;
+  } finally {
+    if (!dryRun) syncRunning = false;
+  }
+}

@@ -1,0 +1,108 @@
+# CLAUDE.md — Central Audit Platform (ระบบตรวจสอบกลางองค์กร)
+
+ระบบ admin dashboard สำหรับตรวจสอบรายการ **ฝาก / ถอน / โอนทุน** ของ 16 แบรนด์
+ผลตรวจมาจากทีม audit ที่ใช้ Claude in Chrome เทียบข้อมูลหลังบ้าน (PEDPRO) กับคลิป Statement TrueMoney และสลิป Telegram
+แล้วสรุปลง Google Sheet → ระบบนี้ดึงชีทเข้ามาเก็บใน SQLite (กำลังย้ายไปให้ Claude ใน Cowork เขียนตรงผ่าน Audit API แทน) เพื่อดูย้อนหลัง กรองตามแบรนด์/วันที่ และติดตามเคส
+
+ผู้ใช้สื่อสารภาษาไทย — UI, ข้อความ error จาก API และ commit message อธิบายเป็นภาษาไทยได้ ส่วนชื่อตัวแปร/โค้ดเป็นภาษาอังกฤษ
+
+## Stack & commands
+
+- npm workspaces: `server/` (Node 22, Express 5, better-sqlite3, SheetJS) และ `client/` (Vite, React 19, Tailwind v4, react-router 7, recharts)
+- JavaScript ล้วน (ESM) ไม่มี TypeScript ไม่มี test framework — ทดสอบ API ด้วย script ที่ยิง `fetch` จริง
+- `npm install` — ติดตั้งทั้งสอง workspace (deps hoist ไปที่ root `node_modules`)
+- `npm run dev` — API :4000 (node --watch) + Vite :5173 (proxy `/api` → :4000)
+- `npm run build` แล้ว `npm start` — production: Express เสิร์ฟ `client/dist` ด้วย (SPA fallback)
+- `npm run reset-password -w server -- <user> <newpass>` — รีเซ็ต/สร้าง admin
+- `npm run backup -w server` — สำรอง DB แบบ online (`db.backup`) ไป `data/backups` เก็บ `BACKUP_KEEP` ไฟล์ (รันจาก root ของ repo)
+- ตั้งค่าใน `.env` ที่ root (ดู `.env.example`) — โหลดด้วย `node --env-file-if-exists`, ไม่ใช้ dotenv
+- ฐานข้อมูล: `data/audit.db` (WAL) — บน production มีข้อมูลจริงและงานเคสของทีม **ห้ามลบ/รีเซ็ต** ให้สำรองก่อนแก้ทุกครั้ง
+- Production: **https://theaudit.center** — Cloudflare → nginx :80 → `theaudit.service` (Node `127.0.0.1:4410`) ใน `/opt/theaudit`
+  บน VPS ที่ใช้ร่วมกับบริการอื่น ขั้นตอน/กติกาใน `docs/DEPLOY.md`, ไฟล์ตั้งค่าใน `deploy/`
+  (`HOST=127.0.0.1`, `COOKIE_SECURE=true`, `NODE_ENV=production`, `TZ=Asia/Bangkok` เฉพาะใน service) health check: `GET /api/health`
+- repo (`github.com/tardev35/theaudit`) เป็น **public**: ห้าม commit ข้อมูลจริง (ชื่อลูกค้า เบอร์ ชื่อพนักงาน/บัญชี) ใช้ข้อมูลสมมติในตัวอย่าง
+  ห้ามใส่ IP ของ VPS (Cloudflare ซ่อนไว้) รหัสผ่าน หรือ token
+
+## Architecture
+
+```
+server/src/
+  index.js        Express app, mount routers, static client, auto-sync timer (เช็คทุก 60 วิ)
+  config.js       env + รายชื่อ 16 แบรนด์เริ่มต้น (+ alias TDD→TD, RCA→RC)
+  db.js           schema (CREATE IF NOT EXISTS), settings/activity helpers, brandResolver()
+  normalize.js    แปลงตารางดิบ (string[][]) → record: หา header row, map หัวคอลัมน์ไทย/อังกฤษ, parse วันที่/ยอดเงิน/ผลตรวจ
+  importer.js     workbook/table → normalize → upsert; Google Sheet export; Master Mapping; Rule Setting
+  auth.js         scrypt password, session cookie `ac_session`, requireRole(), IMPORT_TOKEN bearer
+  http.js         HttpError, query helpers (txnWhere/addIn), CSV
+  routes/         transactions, stats (dashboard + reports), imports, users (+auth), meta (meta/settings/brands/accounts/rules/activity),
+                  audit (Audit API ให้ Claude ของทีมเขียนผลตรวจลง DB โดยตรง — สัญญาอยู่ที่ docs/AUDIT-API.md)
+client/src/
+  lib/            api.js (fetch wrapper, error ภาษาไทย, 401 → login), useApi.js (refetch โดยคงข้อมูลเดิมแบบจางลง),
+                  auth.jsx (session + /api/meta), theme.jsx, filters.js (brand/from/to ใน URL), dates.js/format.js (วันที่ไทย, ตัวเลข)
+  components/     ui/ (ปุ่ม การ์ด badge modal drawer…), layout/ (Sidebar, TopBar, BrandSelector, DateRangePicker, UserMenu),
+                  txn/ (DataTable, columns, TxnDrawer + workflow เคส), charts/ (TrendChart, SegmentBar, StatusLegend)
+  pages/          Dashboard, AuditPage (ใช้ร่วมกันระหว่าง /deposit และ /withdraw), Exceptions, Import, History, Reports,
+                  Users, Settings, Login, ComingSoon (การตลาด / ฝ่ายอื่น / ศูนย์หลักฐาน)
+docs/API.md       สัญญา API ระหว่าง client กับ server — แก้ endpoint เมื่อไหร่ต้องอัปเดตไฟล์นี้ด้วย
+docs/AUDIT-API.md คู่มือ Audit API สำหรับทีม audit/Claude (มีข้อความสั่งงานให้ copy) — ทีมใช้จริง เปลี่ยนสัญญาต้องเข้ากันได้ย้อนหลัง
+```
+
+## Client conventions
+
+- ตัวกรองหลัก (`brand`, `from`, `to`) อยู่ใน URL search params และติดไปทุกเมนู ค่าเริ่มต้น = `latestDate` จาก `/api/meta`
+- Theme: dark (ค่าเริ่มต้น ตาม ref) / light เก็บใน `localStorage.theme` ใส่ class `dark` ที่ `<html>` (script inline ใน `index.html` กันจอกระพริบ)
+  สีทั้งหมดเป็น semantic token ใน `src/index.css` (`bg-surface`, `text-fg`, `text-muted`, `border-line`, `bg-accent-soft`,
+  `text-good-ink`/`warn`/`crit` …) — **ใช้ token ห้ามใส่ `dark:` หรือ hex ตรงๆ ใน component**
+- สีสถานะคงที่ทุก theme: MATCH `#0aac23`, REVIEW `#fbb315`, VIOLATION `#dc3c3d` — ต้องมีข้อความ/ไอคอนกำกับเสมอ (ห้ามสื่อด้วยสีอย่างเดียว)
+- กราฟ: เส้น/แท่งบาง มี legend + tooltip + มุมมองตาราง ห้ามใช้กราฟสองแกน y
+- ข้อความ UI ภาษาไทย + คำบรรยายภาษาอังกฤษตัวเล็ก (ตาม ref) วันที่แสดงแบบ `21 พ.ย. 2026` (ปี ค.ศ.)
+- ฟอนต์: **Noto Sans Thai** จาก Google Fonts (`<link>` ใน `client/index.html`, ผู้ใช้กำหนด) ตั้งเป็น `--font-sans` ใน `src/index.css`
+- หน้าแบบ lazy-load; Vite dev proxy `/api` → :4000; production เสิร์ฟจาก Express (มี SPA fallback แล้ว)
+
+## Data model & invariants (สำคัญ)
+
+- **โครงชีทต้นทาง**: แท็บละแบรนด์ต่อวัน ชื่อ `<BRAND> <DD-MM>` เช่น `SF 21-11`, `TDD 21-11` มีแถว title (`… SF 21/11/2026 กะเช้า`) + legend ด้านบน
+  แล้วหัวตาราง 14 คอลัมน์: วันเวลาระบบ, แบรนด์, รหัสบัญชี, บัญชี TrueMoney, ประเภท, ยอดระบบ, ยอดในสลิป Telegram,
+  เวลาสลิป / บัญชีผู้โอน, ยอดในคลิป, Username, ชื่อลูกค้า / ผู้รับ, ช่องทาง / คิว, ผลตรวจ, รายละเอียด
+  แท็บ `Master Mapping` → ตาราง `accounts` (whitelist บัญชี ↔ แบรนด์, สถานะ หลัก/สำรอง/ห้ามใช้), `Rule Setting` → ตาราง `rules`, แท็บอื่น (`Dashboard`) ข้าม
+- วันที่ในแถวเป็น `DD/MM HH:mm:ss` ไม่มีปี → ใช้ปีจาก title ของแท็บ (รองรับปี พ.ศ. และกะข้ามปีใหม่)
+- เวลาเก็บเป็น string local (`YYYY-MM-DD HH:MM:SS`, Asia/Bangkok) ตามที่อยู่ในชีท **ห้ามแปลง timezone**; กรองด้วย `txn_date`
+- `department`: ฝาก → `deposit`; ถอน และ โอนทุน → `withdraw`; `marketing`/`other` เผื่ออนาคต
+- `result` มีแค่ `MATCH | REVIEW | VIOLATION` ส่วน `result_label` เก็บคำในชีทตามจริง ค่าว่าง/คำที่ไม่รู้จักนับเป็น REVIEW
+  คำภาษาไทยที่ผู้ใช้กำหนดแล้ว (`normalize.js` → `VIOLATION_LABELS`): `ไม่ได้โอน` → VIOLATION, `บัญชีอื่น` → REVIEW
+  เจอคำใหม่ในชีทให้ถามผู้ใช้ก่อนจัดกลุ่ม อย่าเดาเอง
+- alias แบรนด์ที่ยืนยันแล้ว: `TDD`→TD, `RCA`→RC, `WE`→WP (ใช้กับแท็บ คอลัมน์แบรนด์ และ Master Mapping เช่น `SM / WE` → `SM / WP`)
+- แท็บ `ผลตรวจละเอียด DD-MM` (สรุปผลตรวจซ้ำเป็นข้อความ) ตอนนี้ยังข้ามไป — ชื่อไทยไม่ตรง pattern `<BRAND> <DD-MM>`
+- `row_key` (ดู `normalize.rowKeyBase`) = sha1 ของข้อเท็จจริงจากระบบหลังบ้านเท่านั้น: แบรนด์, เวลา, ประเภท, ยอดระบบ, username, ช่องทาง + ลำดับซ้ำ
+  (แถวที่มีแต่ในคลิป ไม่มียอดระบบ/username ใช้ ยอดคลิป/ยอดสลิป/รหัสบัญชี แทน)
+  **ห้ามใส่ช่องที่ทีม audit เติม/แก้ตอนตรวจซ้ำ** — ผลตรวจ, รายละเอียด, รหัสบัญชี, ยอดในคลิป, ยอดสลิป, ชื่อลูกค้า
+  (ในชีทจริงทีมกลับไปเติมรหัสบัญชี 130 แถวและยอดคลิป 59 แถว) ไม่งั้นแถวเดิมจะถูกลบแล้วสร้างใหม่และเคสหาย
+  เปลี่ยนนิยาม key เมื่อไหร่ต้องเพิ่ม `ROW_KEY_VERSION` — ตอนเริ่ม server `migrateRowKeys()` จะคำนวณ key ของแถวเดิมใหม่ให้
+- แท็บแบรนด์-วัน = replace scope (`source_key = 'BRAND|YYYY-MM-DD'`): ซิงก์ซ้ำจะ upsert และลบแถวที่หายไปจากแท็บ
+  การนำเข้าแบบวาง/CSV เดี่ยว/API ไม่มี replace scope (upsert อย่างเดียว)
+- ซิงก์ที่ไม่มีอะไรเปลี่ยน → ไม่เขียน DB และไม่สร้าง `import_batches` (สำคัญสำหรับ auto-sync)
+- งานเคส (`case_status` open/checking/resolved, `case_note`, `case_by`) **ต้องไม่หาย** ตอนซิงก์ซ้ำ; แถว non-MATCH ใหม่ได้ `open`,
+  แถวที่กลายเป็น MATCH → `case_status = NULL`; MATCH ไม่มีเคส
+- แบรนด์ที่ไม่รู้จัก (เช่น `WE`) → แถวถูกข้ามพร้อม error ให้ไปเพิ่ม alias ที่ ตั้งค่าระบบ > แบรนด์ (ไม่เดาเอง)
+- ยอดรวม: ยอดฝาก/ถอนใช้ `system_amount`; `amount = system ?? slip ?? clip` ใช้กับโอนทุนและยอดที่ต้องตรวจ
+
+## Security
+
+- สิทธิ์: `viewer` อ่านอย่างเดียว · `auditor` + นำเข้า + อัปเดตเคส · `admin` + ผู้ใช้ ตั้งค่า แบรนด์ ลบรอบนำเข้า — เช็คที่ server เสมอ (UI ซ่อนปุ่มเฉยๆ)
+- ทุก query ใช้ prepared statement + whitelist ของ sort/filter — ห้ามต่อ string จาก query param เข้า SQL
+- Google Sheet: server สร้าง export URL เองจาก spreadsheet id (fetch ได้เฉพาะ docs.google.com) ชีทต้องแชร์ "ทุกคนที่มีลิงก์ดูได้"
+- `IMPORT_TOKEN` ใช้ได้เฉพาะ `/api/audit/*` และ `/api/imports/*` ในนาม user `api` (สิทธิ์ auditor)
+- ข้อมูลมีชื่อลูกค้า/เบอร์โทร — อย่า log แถวข้อมูล, อย่า commit `data/` หรือ `.env`
+
+## Gotchas
+
+- Express 5: wildcard ต้องเขียน `/{*splat}`; async handler throw ได้เลย (ไม่ต้อง try/catch) → error handler แปลงเป็น `{ error }`
+- SheetJS ติดตั้งจาก CDN tarball ของ SheetJS (`https://cdn.sheetjs.com/xlsx-0.20.3/...`) ไม่ใช่ npm `xlsx@0.18` ที่มีช่องโหว่
+- อ่านชีทด้วย `sheet_to_json(ws, { header: 1, raw: false })` เพื่อได้ข้อความตามที่แสดงในชีท (วันที่ไม่ถูกแปลง)
+- CSV อ่านเป็น string UTF-8 (ตัด BOM) และ `raw: true` เพื่อไม่ให้ SheetJS เดารูปแบบวันที่
+- ทดสอบ API ที่มีภาษาไทยด้วย Node `fetch` — `curl -d '...ไทย...'` ใน Git Bash บน Windows ส่งผิด encoding
+- Git Bash แปลง argument ที่ขึ้นต้นด้วย `/` (เช่น `/deposit`) เป็น path Windows — ใช้ `MSYS_NO_PATHCONV=1` และส่ง path ไฟล์แบบ `C:/...` ไม่ใช่ `/c/...`
+  (ไม่งั้นได้โฟลเดอร์ขยะ `C:\c\...`)
+- `npm install -w client <pkg>` เคย crash ด้วยบั๊ก npm workspace — ใส่ dep ใน package.json แล้วรัน `npm install` ที่ root แทน
+- Windows: หยุด `npm start`/`npm run dev` แล้ว process `node src/index.js` อาจค้างที่พอร์ต 4000 ให้ปิด process นั้นด้วย
+- CSV export ใส่ BOM เพื่อให้ Excel อ่านภาษาไทยถูก

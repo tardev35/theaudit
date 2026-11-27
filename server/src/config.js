@@ -1,0 +1,26 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+export const ROOT_DIR = path.resolve(here, '..', '..');
+
+export const config = {
+  port: Number(process.env.PORT || 4000),
+  // On a VPS behind Caddy/nginx set HOST=127.0.0.1 so port 4000 is not reachable from the internet directly.
+  host: process.env.HOST || undefined,
+  production: process.env.NODE_ENV === 'production',
+  dbPath: path.resolve(ROOT_DIR, process.env.DB_PATH || 'data/audit.db'),
+  clientDist: path.resolve(ROOT_DIR, 'client', 'dist'),
+  // Bearer token that scripts / Claude in Chrome can use to POST imports without a login session.
+  importToken: process.env.IMPORT_TOKEN || '',
+  adminUser: process.env.ADMIN_USER || 'admin',
+  adminPassword: process.env.ADMIN_PASSWORD || '',
+  cookieSecure: process.env.COOKIE_SECURE === 'true',
+  sessionDays: Number(process.env.SESSION_DAYS || 7),
+};
+
+// The 16 brands of the organisation. Aliases map codes used in sheet tabs / brand columns.
+export const DEFAULT_BRANDS = [
+  ['AM'], ['DB'], ['GG'], ['KB'], ['KK'], ['NM'], ['PG'], ['RC', 'RCA'],
+  ['SF'], ['SK'], ['SP'], ['TD', 'TDD'], ['TG'], ['VK'], ['WP', 'WE'], ['SM'],
+];

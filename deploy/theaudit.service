@@ -1,0 +1,28 @@
+# /etc/systemd/system/theaudit.service
+[Unit]
+Description=theaudit — Central Audit Platform (theaudit.center)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=theaudit
+Group=theaudit
+WorkingDirectory=/opt/theaudit/server
+# PORT / HOST / รหัสผ่าน / token อยู่ใน /opt/theaudit/.env (chmod 600)
+ExecStart=/usr/bin/node --env-file-if-exists=../.env src/index.js
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+# เวลาในระบบเป็นเวลาไทย (ปุ่ม "วันนี้", เวลาบันทึกเคส) — ทั้งเครื่องตั้งเป็น UTC ไว้ อย่าเปลี่ยนของทั้งเครื่อง
+Environment=TZ=Asia/Bangkok
+
+# Hardening: เขียนได้เฉพาะโฟลเดอร์ data
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/theaudit/data
+
+[Install]
+WantedBy=multi-user.target

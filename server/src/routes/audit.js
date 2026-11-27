@@ -1,0 +1,57 @@
+// Audit API — for the audit team (Claude in Chrome / Claude Code / scripts) to write results straight into
+// the database instead of a Google Sheet. Accepts the session cookie or `Authorization: Bearer <IMPORT_TOKEN>`.
+// Contract: docs/AUDIT-API.md
+import { Router } from 'express';
+import { db, brandResolver } from '../db.js';
+import { requireRole } from '../auth.js';
+import { HttpError, listParam, intParam } from '../http.js';
+import { importAuditResults, importAccountsApi, importRulesApi } from '../importer.js';
+import { TXN_SELECT, decorate } from './transactions.js';
+
+export const auditRouter = Router();
+
+auditRouter.post('/results', requireRole('auditor'), (req, res) => {
+  res.json(importAuditResults(req.body, { actor: req.user.username }));
+});
+
+/** Read back what is stored for one brand-day, e.g. to re-audit only the REVIEW rows. */
+auditRouter.get('/results', requireRole('viewer'), (req, res) => {
+  const brand = brandResolver()(req.query.brand);
+  if (!brand) throw new HttpError(400, 'ต้องระบุ brand');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || ''))) throw new HttpError(400, 'date ต้องเป็นรูปแบบ YYYY-MM-DD');
+  const params = { brand, date: req.query.date };
+  const where = ['t.brand = @brand', 't.txn_date = @date'];
+  const results = listParam(req.query.result).filter((r) => ['MATCH', 'REVIEW', 'VIOLATION'].includes(r));
+  if (results.length) {
+    results.forEach((r, i) => (params[`r${i}`] = r));
+    where.push(`t.result IN (${results.map((_, i) => `@r${i}`).join(', ')})`);
+  }
+  const limit = intParam(req.query.limit, 5000, { max: 20000 });
+  const rows = db
+    .prepare(`${TXN_SELECT} WHERE ${where.join(' AND ')} ORDER BY t.txn_at, t.id LIMIT ${limit}`)
+    .all(params)
+    .map(decorate);
+  res.json({ brand, date: req.query.date, total: rows.length, rows });
+});
+
+auditRouter.put('/accounts', requireRole('auditor'), (req, res) => {
+  res.json(importAccountsApi(req.body, { actor: req.user.username }));
+});
+
+auditRouter.put('/rules', requireRole('auditor'), (req, res) => {
+  res.json(importRulesApi(req.body, { actor: req.user.username }));
+});
+
+/** Everything the auditor needs before starting: brand codes/aliases, account whitelist, rules. */
+auditRouter.get('/reference', requireRole('viewer'), (_req, res) => {
+  res.json({
+    brands: db.prepare('SELECT code, name, aliases FROM brands WHERE active = 1 ORDER BY sort, code').all(),
+    accounts: db.prepare('SELECT account_code, brand, wallet, owner, status, note FROM accounts ORDER BY brand, status, account_code').all(),
+    rules: db.prepare('SELECT name, condition, result FROM rules ORDER BY sort').all(),
+    results: {
+      MATCH: 'ถูกต้อง',
+      REVIEW: 'มีข้อสงสัย / ต้องตรวจเพิ่ม (รวม "บัญชีอื่น" และคำที่ระบบไม่รู้จัก)',
+      VIOLATION: 'ผิดกฎ เช่น โอนออกนอกระบบ / บัญชีผิดแบรนด์ / "ไม่ได้โอน"',
+    },
+  });
+});
