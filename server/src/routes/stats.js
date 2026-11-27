@@ -11,13 +11,14 @@ const AGG = `
   COALESCE(SUM(t.result = 'MATCH'), 0) AS match,
   COALESCE(SUM(t.result = 'REVIEW'), 0) AS review,
   COALESCE(SUM(t.result = 'VIOLATION'), 0) AS violation,
+  COALESCE(SUM(t.result = 'PENDING'), 0) AS pending,
   COALESCE(SUM(t.txn_type = 'ฝาก'), 0) AS depositCount,
   COALESCE(SUM(t.txn_type = 'ถอน'), 0) AS withdrawCount,
   COALESCE(SUM(t.txn_type = 'โอนทุน'), 0) AS capitalCount,
   COALESCE(SUM(CASE WHEN t.txn_type = 'ฝาก' THEN t.system_amount END), 0) AS depositAmount,
   COALESCE(SUM(CASE WHEN t.txn_type = 'ถอน' THEN t.system_amount END), 0) AS withdrawAmount,
   COALESCE(SUM(CASE WHEN t.txn_type = 'โอนทุน' THEN t.amount END), 0) AS capitalAmount,
-  COALESCE(SUM(CASE WHEN t.result <> 'MATCH' THEN t.amount END), 0) AS exceptionAmount,
+  COALESCE(SUM(CASE WHEN t.result IN ('REVIEW','VIOLATION') THEN t.amount END), 0) AS exceptionAmount,
   COALESCE(SUM(t.case_status IN ('open','checking')), 0) AS openCases`;
 
 function latestDate() {
@@ -54,7 +55,8 @@ statsRouter.get('/overview', (req, res) => {
   const prev = db
     .prepare(
       `SELECT COUNT(*) AS total, COALESCE(SUM(result='MATCH'),0) AS match,
-              COALESCE(SUM(result='REVIEW'),0) AS review, COALESCE(SUM(result='VIOLATION'),0) AS violation
+              COALESCE(SUM(result='REVIEW'),0) AS review, COALESCE(SUM(result='VIOLATION'),0) AS violation,
+              COALESCE(SUM(result='PENDING'),0) AS pending
        FROM transactions t ${whereSql(prevQ.where)}`,
     )
     .get(prevQ.params);
@@ -62,12 +64,12 @@ statsRouter.get('/overview', (req, res) => {
   const deptRows = db
     .prepare(
       `SELECT t.department AS key, COUNT(*) AS total, SUM(t.result='MATCH') AS match,
-              SUM(t.result='REVIEW') AS review, SUM(t.result='VIOLATION') AS violation
+              SUM(t.result='REVIEW') AS review, SUM(t.result='VIOLATION') AS violation, SUM(t.result='PENDING') AS pending
        FROM transactions t ${w} GROUP BY t.department`,
     )
     .all(range.params);
   const departments = DEPARTMENTS.map(
-    (key) => deptRows.find((d) => d.key === key) || { key, total: 0, match: 0, review: 0, violation: 0 },
+    (key) => deptRows.find((d) => d.key === key) || { key, total: 0, match: 0, review: 0, violation: 0, pending: 0 },
   );
 
   // Trend: the selected range when it is at least 7 days (max 62), otherwise the 7 days ending at `to`.
@@ -77,20 +79,20 @@ statsRouter.get('/overview', (req, res) => {
   const trendRows = db
     .prepare(
       `SELECT t.txn_date AS date, COUNT(*) AS total, SUM(t.result='MATCH') AS match,
-              SUM(t.result='REVIEW') AS review, SUM(t.result='VIOLATION') AS violation
+              SUM(t.result='REVIEW') AS review, SUM(t.result='VIOLATION') AS violation, SUM(t.result='PENDING') AS pending
        FROM transactions t ${whereSql(tq.where)} GROUP BY t.txn_date`,
     )
     .all(tq.params);
   const byDate = new Map(trendRows.map((r) => [r.date, r]));
   const trend = [];
   for (let d = trendFrom; d <= trendTo; d = addDays(d, 1)) {
-    trend.push(byDate.get(d) || { date: d, total: 0, match: 0, review: 0, violation: 0 });
+    trend.push(byDate.get(d) || { date: d, total: 0, match: 0, review: 0, violation: 0, pending: 0 });
   }
 
   const brands = db
     .prepare(
       `SELECT t.brand, COUNT(*) AS total, SUM(t.result='MATCH') AS match, SUM(t.result='REVIEW') AS review,
-              SUM(t.result='VIOLATION') AS violation,
+              SUM(t.result='VIOLATION') AS violation, SUM(t.result='PENDING') AS pending,
               SUM(t.txn_type='ฝาก') AS depositCount, SUM(t.txn_type='ถอน') AS withdrawCount,
               COALESCE(SUM(CASE WHEN t.txn_type='ฝาก' THEN t.system_amount END),0) AS depositAmount,
               COALESCE(SUM(CASE WHEN t.txn_type='ถอน' THEN t.system_amount END),0) AS withdrawAmount,
@@ -102,7 +104,7 @@ statsRouter.get('/overview', (req, res) => {
     .all(range.params);
 
   const latestExceptions = db
-    .prepare(`${TXN_SELECT} ${whereSql([...range.where, "t.result <> 'MATCH'"])} ORDER BY t.txn_at DESC, t.id DESC LIMIT 8`)
+    .prepare(`${TXN_SELECT} ${whereSql([...range.where, "t.result IN ('REVIEW','VIOLATION')"])} ORDER BY t.txn_at DESC, t.id DESC LIMIT 8`)
     .all(range.params)
     .map(decorate);
 
@@ -123,6 +125,7 @@ const COUNT_COLUMNS = [
   { label: 'MATCH', key: 'match' },
   { label: 'REVIEW', key: 'review' },
   { label: 'VIOLATION', key: 'violation' },
+  { label: 'รอตรวจคลิป', key: 'pending' },
 ];
 
 reportsRouter.get('/brands', (req, res) => {
@@ -153,7 +156,7 @@ reportsRouter.get('/daily', (req, res) => {
   const rows = db
     .prepare(
       `SELECT t.txn_date AS date, COUNT(*) AS total, SUM(t.result='MATCH') AS match,
-              SUM(t.result='REVIEW') AS review, SUM(t.result='VIOLATION') AS violation,
+              SUM(t.result='REVIEW') AS review, SUM(t.result='VIOLATION') AS violation, SUM(t.result='PENDING') AS pending,
               COALESCE(SUM(CASE WHEN t.txn_type='ฝาก' THEN t.system_amount END),0) AS depositAmount,
               COALESCE(SUM(CASE WHEN t.txn_type='ถอน' THEN t.system_amount END),0) AS withdrawAmount
        FROM transactions t ${whereSql(where)} GROUP BY t.txn_date ORDER BY t.txn_date`,
@@ -178,7 +181,7 @@ reportsRouter.get('/accounts', (req, res) => {
               COALESCE(SUM(CASE WHEN t.txn_type='ฝาก' THEN t.system_amount END),0) AS depositAmount,
               SUM(t.txn_type='ถอน') AS withdrawCount,
               COALESCE(SUM(CASE WHEN t.txn_type='ถอน' THEN t.system_amount END),0) AS withdrawAmount,
-              SUM(t.result='MATCH') AS match, SUM(t.result='REVIEW') AS review, SUM(t.result='VIOLATION') AS violation,
+              SUM(t.result='MATCH') AS match, SUM(t.result='REVIEW') AS review, SUM(t.result='VIOLATION') AS violation, SUM(t.result='PENDING') AS pending,
               a.status AS mappingStatus, a.brand AS mappingBrand
        FROM transactions t LEFT JOIN accounts a ON a.account_code = t.account_code
        ${whereSql(where)} GROUP BY t.account_code ORDER BY total DESC`,

@@ -19,7 +19,7 @@ Roles: `viewer` = read only · `auditor` = viewer + imports + case updates · `a
 ## Types
 
 ```ts
-type Result = 'MATCH' | 'REVIEW' | 'VIOLATION'
+type Result = 'PENDING' | 'MATCH' | 'REVIEW' | 'VIOLATION'   // PENDING = รอตรวจคลิป (PEDPRO + slip checked, statement video not yet) — no case, not an exception
 type CaseStatus = 'open' | 'checking' | 'resolved' | null   // null for MATCH rows
 type Department = 'deposit' | 'withdraw' | 'marketing' | 'other'
 
@@ -36,6 +36,8 @@ type Txn = {
   system_amount: number | null,  // ยอดระบบ
   slip_amount: number | null,    // ยอดในสลิป Telegram
   slip_info: string | null,      // เวลาสลิป / บัญชีผู้โอน
+  slip_ref: string | null,       // เลขอ้างอิงบนสลิป (หมายเลขอ้างอิงการทำรายการ)
+  slip_ref_count: number,        // rows sharing this slip_ref (0 when none) — >1 means one slip used for several withdrawals
   clip_amount: number | null,    // ยอดในคลิป
   amount: number | null,         // system ?? slip ?? clip
   username: string | null, customer_name: string | null,
@@ -74,22 +76,22 @@ type Txn = {
     total, match, review, violation, openCases,
     depositCount, withdrawCount, capitalCount,      // capital = 'โอนทุน'
     depositAmount, withdrawAmount, capitalAmount,   // sums of system_amount (capital: amount)
-    exceptionAmount                                 // sum of amount where result <> 'MATCH'
+    exceptionAmount                                 // sum of amount where result IN ('REVIEW','VIOLATION') (PENDING excluded)
   },
   prev: { total, match, review, violation },
   departments: [{ key: Department, total, match, review, violation }],   // always all 4 keys
   trend: [{ date, total, match, review, violation }],  // 7 days ending at `to`, or the whole range if longer (max 62 days); zero-filled
   brands: [{ brand, total, match, review, violation, depositCount, withdrawCount,
              depositAmount, withdrawAmount, firstAt, lastAt, accounts }],   // brands with data in range, sorted by brand sort order
-  latestExceptions: Txn[]                          // newest 8 rows with result <> 'MATCH'
+  latestExceptions: Txn[]                          // newest 8 rows with result IN ('REVIEW','VIOLATION')
 }
 ```
 
 ## Transactions
 
 `GET /transactions` — filters: common + 
-`department`, `type` (txn_type), `result` (comma list, e.g. `REVIEW,VIOLATION`), `exceptions=1` (result <> MATCH),
-`case` (comma list of open/checking/resolved), `q` (search username / customer / account / wallet / detail / slip_info),
+`department`, `type` (txn_type), `result` (comma list, e.g. `REVIEW,VIOLATION`), `exceptions=1` (result IN REVIEW/VIOLATION — PENDING is not an exception), `slip_ref` (exact; all rows claiming one slip),
+`case` (comma list of open/checking/resolved), `q` (search username / customer / account / wallet / detail / slip_info / slip_ref),
 `account` (exact account_code; `__none__` = empty), `channel` (exact), `page` (1-based), `pageSize` (≤ 500, default 50),
 `sort` (`txn_at` | `brand` | `amount` | `system_amount` | `clip_amount` | `result` | `case_status`), `dir` (`asc` | `desc`; default `txn_at asc`).
 `from`/`to` are optional here (omit both = all dates).
@@ -110,7 +112,7 @@ type Txn = {
 | PATCH | `/transactions/:id` | `{ case_status?, case_note? }` | `Txn` (auditor+) |
 | POST | `/transactions/bulk-case` | `{ ids: number[], case_status, case_note? }` | `{ updated: number }` (auditor+) |
 
-Only non-MATCH rows have a case. Setting `case_status` on a MATCH row returns 400.
+Only REVIEW / VIOLATION rows have a case. Setting `case_status` on a MATCH or PENDING row returns 400.
 
 ## Audit API (auditor+ or Bearer IMPORT_TOKEN)
 
@@ -148,7 +150,7 @@ type ImportResult = {
     kind: 'transactions' | 'accounts' | 'rules' | 'skipped',
     brand: string | null, date: string | null, shift: string | null, title: string | null,
     rows: number,                                   // parsed rows (or accounts/rules count)
-    counts: { match, review, violation },
+    counts: { pending, match, review, violation },
     inserted, updated, unchanged, removed,          // 0 when dryRun; updated = existing rows whose verdict/detail changed
     errors: string[], warnings: string[],
     sample: Txn-like[],                             // first 20 normalized rows (dryRun only)
@@ -165,7 +167,7 @@ type ImportResult = {
 
 ```ts
 type Batch = { id, source, source_name, source_key, brand, audit_date, shift, title, row_count, inserted, updated, removed,
-               errors: string[], created_by, created_at, current_rows, match, review, violation }
+               errors: string[], created_by, created_at, current_rows, match, review, violation, pending }
 ```
 
 ## Reports (all support `&format=csv`)
@@ -289,3 +291,19 @@ type RosterPreview = {
 ```
 
 `GET /meta` also returns `features: { rosterImage: boolean }` (image reading available).
+
+## รอตรวจคลิป (`PENDING`) and slip references
+
+Two-phase audit per shift: during the day Claude checks PEDPRO + Telegram slips and sends rows with result `PENDING`
+(label `รอตรวจคลิป`); at shift end it reads the statement video and re-sends the same rows with the final verdict.
+
+- `result` adds `'PENDING'`. Labels `รอตรวจคลิป`, `รอตรวจ`, `รอคลิป`, `PENDING` and an **empty** result map to it.
+  PENDING rows have `case_status = null` and are **not** exceptions: `exceptions=1` now means `result IN ('REVIEW','VIOLATION')`;
+  case PATCH / bulk-case refuse PENDING rows. A PENDING row that later becomes REVIEW/VIOLATION opens a case.
+- Every count block gains `pending`: `/stats/overview` `totals.pending`, `prev.pending`, `departments[].pending`,
+  `trend[].pending`, `brands[].pending`; `/reports/brands|daily|accounts` rows gain `pending`; `/transactions` `summary.pending`.
+  `/transactions?result=PENDING` filters them.
+- `/roster/summary` brand `result` adds `'pending'` (no open REVIEW/VIOLATION but some rows still PENDING) with count `pending`,
+  and `groups.pending`. Order: violation > review > pending > pass.
+- New transaction field `slip_ref` (เลขอ้างอิงสลิป; field aliases `slip_ref`, `เลขอ้างอิง`, `หมายเลขอ้างอิง`) + derived `slip_ref_count`.
+  Not part of the row identity. The UI should flag `slip_ref_count > 1` as "สลิปซ้ำ" (one slip claimed for several withdrawals).

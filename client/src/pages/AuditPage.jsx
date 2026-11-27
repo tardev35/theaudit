@@ -7,15 +7,15 @@ import TxnDrawer from '../components/txn/TxnDrawer'
 import { Button, Card, EmptyState, ErrorBanner, LoadingBlock, Pagination, SegmentedControl, Select, Stale, TONE_TEXT, cx, inputCls } from '../components/ui/ui'
 import { apiUrl, qs } from '../lib/api'
 import { useAuth } from '../lib/auth'
-import { DEPT_META, RESULT_META } from '../lib/constants'
+import { DEPT_META, RESULTS, RESULT_META } from '../lib/constants'
 import { useFilters } from '../lib/filters'
 import { fmtDate, fmtInt, fmtMoney, fmtRange, fmtShare } from '../lib/format'
 import { useApi, useDebounced } from '../lib/useApi'
 
 /** One cell of the summary strip: label (icon + text), value, optional share. */
-function StripCell({ icon: Icon, tone, label, value, sub }) {
+function StripCell({ icon: Icon, tone, label, value, sub, className }) {
   return (
-    <div className="min-w-0 bg-surface px-4 py-3">
+    <div className={cx('min-w-0 bg-surface px-4 py-3', className)}>
       <p className="flex items-center gap-1.5 truncate text-xs text-muted">
         <Icon className={cx('size-3.5 shrink-0', tone ? TONE_TEXT[tone] : 'text-subtle')} aria-hidden />
         <span className="truncate">{label}</span>
@@ -28,18 +28,19 @@ function StripCell({ icon: Icon, tone, label, value, sub }) {
   )
 }
 
+/** 7 cells; spans keep every row of the gap-px grid full (2 → 4 → 7 columns). Shares are % of all rows. */
 function SummaryTiles({ s }) {
-  const t = s || { total: 0, match: 0, review: 0, violation: 0, systemAmount: 0, clipAmount: 0 }
+  const t = s || { total: 0, match: 0, review: 0, violation: 0, pending: 0, systemAmount: 0, clipAmount: 0 }
   return (
-    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-line shadow-card md:grid-cols-3 xl:grid-cols-6">
-      <StripCell icon={Database} label="รายการทั้งหมด" value={fmtInt(t.total)} />
-      {['MATCH', 'REVIEW', 'VIOLATION'].map((k) => {
+    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-line shadow-card md:grid-cols-4 2xl:grid-cols-7">
+      <StripCell icon={Database} label="รายการทั้งหมด" value={fmtInt(t.total)} className="col-span-2 md:col-span-1" />
+      {RESULTS.map((k) => {
         const m = RESULT_META[k]
-        const key = k.toLowerCase()
-        return <StripCell key={k} icon={m.icon} tone={m.tone} label={`${k} · ${m.th}`} value={fmtInt(t[key])} sub={fmtShare(t[key], t.total)} />
+        const v = t[m.count] || 0
+        return <StripCell key={k} icon={m.icon} tone={m.tone} label={`${k} · ${m.th}`} value={fmtInt(v)} sub={fmtShare(v, t.total)} />
       })}
       <StripCell icon={Coins} label="ยอดระบบรวม (บาท)" value={fmtMoney(t.systemAmount ?? 0)} />
-      <StripCell icon={Video} label="ยอดในคลิปรวม (บาท)" value={fmtMoney(t.clipAmount ?? 0)} />
+      <StripCell icon={Video} label="ยอดในคลิปรวม (บาท)" value={fmtMoney(t.clipAmount ?? 0)} className="md:col-span-2 2xl:col-span-1" />
     </div>
   )
 }
@@ -91,12 +92,12 @@ export default function AuditPage({ department, side }) {
   const resultOptions = useMemo(
     () => [
       { value: '', label: 'ทั้งหมด', count: summary?.total },
-      ...['MATCH', 'REVIEW', 'VIOLATION'].map((k) => ({
+      ...RESULTS.map((k) => ({
         value: k,
-        label: k,
+        label: RESULT_META[k].label,
         icon: RESULT_META[k].icon,
         tone: RESULT_META[k].tone,
-        count: summary?.[k.toLowerCase()],
+        count: summary?.[RESULT_META[k].count] ?? (summary ? 0 : undefined),
       })),
     ],
     [summary],

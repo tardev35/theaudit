@@ -1,5 +1,5 @@
 // ทะเบียนบัญชี (daily roster) + Master Mapping helpers shared by the register views.
-import { CircleCheck, ImageUp, Minus, OctagonX, PenLine, Sheet, ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX, Terminal, TriangleAlert } from 'lucide-react'
+import { CircleCheck, Hourglass, ImageUp, Minus, OctagonX, PenLine, Sheet, ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX, Terminal, TriangleAlert } from 'lucide-react'
 
 export const SIDE_META = {
   front: { key: 'front', th: 'หน้าบ้าน', en: 'Front office' },
@@ -24,11 +24,15 @@ export const STATEMENT_SUGGESTIONS = [
 ]
 export const CHECK_STATUS_SUGGESTIONS = ['ตรวจแล้ว (PEDPRO+คลิป)', 'ตรวจได้เฉพาะฝั่งระบบ', 'รอหลังบ้าน', 'รอ Statement']
 
-/** RosterSummary brand result → pill. Text always present (never color alone). */
+/**
+ * RosterSummary brand result → pill. Text always present (never color alone).
+ * Server order: violation > review > pending > pass (pending = no open case, some rows still รอตรวจคลิป).
+ */
 export const SUMMARY_RESULT = {
   pass: { key: 'pass', th: 'ผ่าน', icon: CircleCheck },
   review: { key: 'review', th: 'REVIEW', icon: TriangleAlert },
   violation: { key: 'violation', th: 'VIOLATION', icon: OctagonX },
+  pending: { key: 'pending', th: 'รอตรวจคลิป', icon: Hourglass },
   none: { key: 'none', th: 'ไม่มีรายการ', icon: Minus },
 }
 

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
-import { ChevronDown, ChevronUp, FileText, Info, Save, Wallet, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, Copy, FileText, Hourglass, Info, Save, Wallet, X } from 'lucide-react'
 import { api } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
-import { CASES, CASE_META, DEPT_META, RESULT_META, accountStatusMeta } from '../../lib/constants'
+import { CASES, CASE_META, DEPT_META, RESULT_META, accountStatusMeta, hasCase } from '../../lib/constants'
 import { fmtAmount, fmtBaht, fmtDateTime, isNum, present } from '../../lib/format'
 import { useToast } from '../../lib/toast'
-import { AccountStatusBadge, BrandTag, CaseBadge, ResultBadge } from '../ui/badges'
+import { AccountStatusBadge, BrandTag, CaseBadge, ResultBadge, SlipDupBadge, isDupSlip } from '../ui/badges'
 import { Drawer } from '../ui/overlay'
 import { Button, TONE, TONE_TEXT, Textarea, cx } from '../ui/ui'
 import { mismatch } from './columns'
@@ -178,6 +178,7 @@ export default function TxnDrawer({ txn, rows, onNavigate, onClose, onUpdated })
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <ResultBadge result={t.result} label={t.result_label} />
+                <SlipDupBadge txn={t} size="sm" />
                 <BrandTag code={t.brand} />
                 <span className="text-xs text-muted">#{t.id}</span>
               </div>
@@ -211,10 +212,25 @@ export default function TxnDrawer({ txn, rows, onNavigate, onClose, onUpdated })
                 <p className="flex items-center gap-1.5 text-xs font-semibold">
                   {r && <r.icon className="size-3.5" aria-hidden />}
                   {t.result} · {r?.th}
-                  {t.result_label && t.result_label !== t.result && <span className="font-normal opacity-80">(ป้ายในชีต: {t.result_label})</span>}
+                  {t.result_label && t.result_label !== t.result && t.result_label !== r?.th && <span className="font-normal opacity-80">(ป้ายในชีต: {t.result_label})</span>}
                 </p>
+                {t.result === 'PENDING' && (
+                  <p className="mt-1 text-xs">ตรวจ PEDPRO + สลิป Telegram แล้ว — รอเทียบคลิป Statement ตอนปิดกะ จึงยังไม่มีผลตรวจสุดท้าย</p>
+                )}
                 <p className="mt-1 text-sm leading-relaxed whitespace-pre-wrap text-fg">{t.detail || 'ไม่มีคำอธิบายจากผู้ตรวจ'}</p>
               </div>
+              {isDupSlip(t) && (
+                <div role="note" className={cx('mt-3 flex items-start gap-2.5 rounded-xl border px-4 py-3', TONE.crit)}>
+                  <Copy className="mt-0.5 size-4 shrink-0" aria-hidden />
+                  <div className="min-w-0 text-sm">
+                    <p className="font-semibold">สลิปซ้ำ ×{t.slip_ref_count}</p>
+                    <p className="mt-0.5 text-fg">
+                      สลิปใบเดียวถูกใช้กับหลายรายการ — อาจเป็นสลิปปลอม · เลขอ้างอิง <span className="font-semibold break-all">{t.slip_ref}</span> ถูกใช้กับ{' '}
+                      {t.slip_ref_count} รายการ
+                    </p>
+                  </div>
+                </div>
+              )}
             </section>
 
             <Section title="ยอดเงิน" icon={Wallet}>
@@ -238,6 +254,14 @@ export default function TxnDrawer({ txn, rows, onNavigate, onClose, onUpdated })
                 <Row label="ชื่อลูกค้า / ผู้รับ">{t.customer_name}</Row>
                 <Row label="ช่องทาง / คิว">{t.channel}</Row>
                 <Row label="เวลาสลิป / บัญชีผู้โอน">{t.slip_info}</Row>
+                <Row label="เลขอ้างอิงสลิป">
+                  {t.slip_ref && (
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="break-all">{t.slip_ref}</span>
+                      <SlipDupBadge txn={t} />
+                    </span>
+                  )}
+                </Row>
               </dl>
             </Section>
 
@@ -270,9 +294,17 @@ export default function TxnDrawer({ txn, rows, onNavigate, onClose, onUpdated })
               </Section>
             )}
 
-            {t.result !== 'MATCH' && (
+            {hasCase(t.result) && (
               <Section title="การติดตามเคส">
                 <CaseEditor txn={t} onSaved={handleSaved} />
+              </Section>
+            )}
+            {t.result === 'PENDING' && (
+              <Section title="การติดตามเคส">
+                <p className="flex items-center gap-2 text-sm text-muted">
+                  <Hourglass className={cx('size-4 shrink-0', TONE_TEXT.pending)} aria-hidden />
+                  รอผลตรวจคลิป — ยังไม่มีเคส
+                </p>
               </Section>
             )}
 

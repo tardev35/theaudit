@@ -1,6 +1,7 @@
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { RESULT_META } from '../../lib/constants'
 import { fmtCompact, fmtDate, fmtDateShort, fmtInt, fmtShare } from '../../lib/format'
-import { STATUS_SERIES, useChartTheme } from './chartTheme'
+import { STATUS_SERIES, useChartTheme, useStatusSeries } from './chartTheme'
 
 const ORDER = STATUS_SERIES.map((s) => s.key) // bottom → top
 
@@ -37,7 +38,7 @@ function niceTicks(max, count = 4) {
   return ticks
 }
 
-function TrendTooltip({ active, payload, label }) {
+function TrendTooltip({ active, payload, label, series }) {
   if (!active || !payload?.length) return null
   const d = payload[0].payload
   const total = d.total ?? ORDER.reduce((a, k) => a + (d[k] || 0), 0)
@@ -45,29 +46,30 @@ function TrendTooltip({ active, payload, label }) {
     <div className="min-w-[190px] rounded-xl border border-line bg-surface px-3 py-2.5 text-xs shadow-pop">
       <p className="mb-1.5 font-semibold text-fg">{fmtDate(label)}</p>
       <ul className="flex flex-col gap-1">
-        {[...STATUS_SERIES].reverse().map((s) => (
+        {[...series].reverse().map((s) => (
           <li key={s.key} className="flex items-center gap-2">
             <span className="inline-block h-0.5 w-3 shrink-0 rounded" style={{ background: s.color }} aria-hidden />
             <span className="min-w-[3.5rem] font-semibold text-fg tabular-nums">{fmtInt(d[s.key] || 0)}</span>
-            <span className="flex-1 text-muted">{s.result}</span>
+            <span className="flex-1 text-muted">{RESULT_META[s.result].label}</span>
             <span className="text-muted tabular-nums">{fmtShare(d[s.key] || 0, total)}</span>
           </li>
         ))}
       </ul>
       <div className="mt-1.5 flex items-center justify-between border-t border-line pt-1.5">
-        <span className="text-muted">รวม</span>
+        <span className="text-muted">รวมทั้งวัน (% คิดจากยอดนี้)</span>
         <span className="font-semibold text-fg tabular-nums">{fmtInt(total)} รายการ</span>
       </div>
     </div>
   )
 }
 
-/** Daily stacked MATCH / REVIEW / VIOLATION columns. */
+/** Daily stacked MATCH / REVIEW / VIOLATION columns, with PENDING (รอตรวจคลิป) on top. */
 export default function TrendChart({ data, height = 260 }) {
   const t = useChartTheme()
+  const series = useStatusSeries()
   const rows = data || []
   const ticks = niceTicks(Math.max(0, ...rows.map((r) => r.total ?? ORDER.reduce((a, k) => a + (r[k] || 0), 0))))
-  const summary = rows.map((r) => `${fmtDateShort(r.date)} ${fmtInt(r.total)} รายการ`).join(', ')
+  const summary = rows.map((r) => `${fmtDateShort(r.date)} ${fmtInt(r.total)} รายการ${r.pending ? ` (รอตรวจคลิป ${fmtInt(r.pending)})` : ''}`).join(', ')
   return (
     <div role="img" aria-label={`แนวโน้มผลตรวจรายวัน: ${summary}`} style={{ height }} className="w-full">
       <ResponsiveContainer width="100%" height="100%">
@@ -93,8 +95,8 @@ export default function TrendChart({ data, height = 260 }) {
             allowDecimals={false}
             width={48}
           />
-          <Tooltip content={<TrendTooltip />} cursor={{ fill: t.cursor }} isAnimationActive={false} />
-          {STATUS_SERIES.map((s) => (
+          <Tooltip content={<TrendTooltip series={series} />} cursor={{ fill: t.cursor }} isAnimationActive={false} />
+          {series.map((s) => (
             <Bar
               key={s.key}
               dataKey={s.key}
@@ -120,7 +122,7 @@ export function TrendTable({ data }) {
       <table className="w-full border-separate border-spacing-0 text-[13px]">
         <thead>
           <tr className="text-xs text-muted">
-            {['วันที่', 'MATCH', 'REVIEW', 'VIOLATION', 'รวม', '% ข้อสังเกต'].map((h, i) => (
+            {['วันที่', 'MATCH', 'REVIEW', 'VIOLATION', 'รอตรวจคลิป', 'รวม', '% ข้อสังเกต'].map((h, i) => (
               <th key={h} className={`sticky top-0 border-b border-line bg-surface-2 px-3 py-2 font-semibold ${i ? 'text-right' : 'text-left'}`}>
                 {h}
               </th>
@@ -134,6 +136,7 @@ export function TrendTable({ data }) {
               <td className="border-b border-line px-3 py-1.5 text-right">{fmtInt(r.match)}</td>
               <td className="border-b border-line px-3 py-1.5 text-right">{fmtInt(r.review)}</td>
               <td className="border-b border-line px-3 py-1.5 text-right">{fmtInt(r.violation)}</td>
+              <td className="border-b border-line px-3 py-1.5 text-right">{fmtInt(r.pending || 0)}</td>
               <td className="border-b border-line px-3 py-1.5 text-right font-semibold">{fmtInt(r.total)}</td>
               <td className="border-b border-line px-3 py-1.5 text-right text-muted">{fmtShare((r.review || 0) + (r.violation || 0), r.total)}</td>
             </tr>

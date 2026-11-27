@@ -6,4 +6,4 @@ data/
 .npm/
 .cache/
 # prompt จริงของ Cowork มี IMPORT_TOKEN — ห้ามขึ้น repo (public)
-docs/prompt.md
+docs/prompt*.md

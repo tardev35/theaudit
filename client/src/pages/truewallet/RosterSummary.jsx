@@ -13,24 +13,26 @@ const PILL = {
   pass: 'bg-rc-pass text-rc-pass-ink',
   review: 'bg-rc-review text-rc-review-ink',
   violation: 'bg-rc-violation text-rc-violation-ink',
+  pending: 'bg-rc-pending text-rc-pending-ink',
   none: 'bg-rc-none text-rc-none-ink',
 }
 
 const staffName = (s) => (s.full_name && s.nickname ? `${s.full_name} (${s.nickname})` : s.full_name || s.nickname || s.account_code || '–')
 
-/** 'REVIEW 12' — open (unresolved) count for review / violation. */
+/** 'REVIEW 12' — open (unresolved) count for review / violation; 'รอตรวจคลิป 9' — rows still pending. */
 function pillText(b) {
   const m = SUMMARY_RESULT[b.result] || SUMMARY_RESULT.none
-  const n = b.result === 'review' ? b.openReview : b.result === 'violation' ? b.openViolation : 0
+  const n = { review: b.openReview, violation: b.openViolation, pending: b.pending }[b.result] || 0
   return n ? `${m.th} ${fmtInt(n)}` : m.th
 }
 
-/** Small line under the pill: total transactions, resolved cases, other open REVIEW. */
+/** Small line under the pill: total transactions, other open REVIEW, rows still pending, resolved cases. */
 function pillNote(b) {
   if (!b.total) return ''
   const resolved = (b.review || 0) - (b.openReview || 0) + (b.violation || 0) - (b.openViolation || 0)
   const parts = [`${fmtInt(b.total)} รายการ`]
   if (b.result === 'violation' && b.openReview) parts.push(`REVIEW ${fmtInt(b.openReview)}`)
+  if (b.result !== 'pending' && b.pending > 0) parts.push(`รอตรวจคลิป ${fmtInt(b.pending)}`)
   if (resolved > 0) parts.push(`ปิดเคสแล้ว ${fmtInt(resolved)}`)
   return parts.join(' · ')
 }
@@ -40,6 +42,7 @@ function footnoteLines(groups) {
   if (groups.pass.length) parts.push(`ผ่านตาม Dashboard ได้แก่ ${joinThai(groups.pass)}`)
   if (groups.review.length) parts.push(`${joinThai(groups.review)} มีรายการ REVIEW ที่ยังไม่ปิดเคส`)
   if (groups.violation.length) parts.push(`${joinThai(groups.violation)} มีรายการ VIOLATION ที่ยังไม่ปิดเคส`)
+  if (groups.pending.length) parts.push(`${joinThai(groups.pending)} ยังมีรายการรอตรวจคลิป (ยังไม่สรุปผล)`)
   return {
     main: parts.length ? `หมายเหตุ: ${parts.join(' | ')}` : '',
     none: groups.none.length ? `แบรนด์ที่ไม่มีรายการใน Dashboard: ${groups.none.join(', ')}` : '',
@@ -148,6 +151,7 @@ export default function RosterSummary({ date, brand, recentDates, setFilters, se
     pass: keep(data?.groups?.pass),
     review: keep(data?.groups?.review),
     violation: keep(data?.groups?.violation),
+    pending: keep(data?.groups?.pending),
     none: keep(data?.groups?.none),
   }
   const note = footnoteLines(groups)
@@ -235,7 +239,7 @@ export default function RosterSummary({ date, brand, recentDates, setFilters, se
       <ErrorBanner error={error} onRetry={reload} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-muted">
-          รายงานสำหรับแชร์ — สีเหมือนกันทั้งโหมดสว่าง/มืด · ผลตรวจนับจากรายการที่ยังไม่ปิดเคส (แบรนด์จะ “ผ่าน” เมื่อปิดเคสครบ)
+          รายงานสำหรับแชร์ — สีเหมือนกันทั้งโหมดสว่าง/มืด · ผลตรวจนับจากรายการที่ยังไม่ปิดเคส (แบรนด์จะ “ผ่าน” เมื่อปิดเคสครบและตรวจคลิปครบ)
         </p>
         <div className="flex flex-wrap gap-2">
           <Button icon={ClipboardCopy} onClick={copyText} disabled={!data}>

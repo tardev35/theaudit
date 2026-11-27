@@ -42,6 +42,14 @@
   --info-ink: #1b64be;
   --info-soft: rgb(37 125 224 / 0.1);
 
+  /* PENDING (รอตรวจคลิป): "not decided yet" — a muted slate-periwinkle, deliberately
+     none of the three fixed status hues. Validated (dataviz) next to them on #ffffff:
+     4.33:1, CVD ΔE ≥ 18.3 / normal ΔE ≥ 25.7 vs each status color. Mirrored in
+     components/charts/chartTheme.js (SVG fills). */
+  --pending: #6377b6;
+  --pending-ink: #425490;
+  --pending-soft: rgb(99 119 182 / 0.12);
+
   /* KPI gradient strength (color-mix percentages). */
   --tint-a: 15%;
   --tint-b: 3%;
@@ -79,6 +87,11 @@
   --info: #338ced;
   --info-ink: #7db7f6;
   --info-soft: rgb(51 140 237 / 0.16);
+
+  /* PENDING dark step — on #121a2f: 5.49:1, CVD ΔE ≥ 20.4 / normal ΔE ≥ 26.4 vs status. */
+  --pending: #7a8fd0;
+  --pending-ink: #acbcec;
+  --pending-soft: rgb(122 143 208 / 0.18);
 
   --tint-a: 34%;
   --tint-b: 9%;
@@ -146,6 +159,10 @@
   --color-info-ink: var(--info-ink);
   --color-info-soft: var(--info-soft);
 
+  --color-pending: var(--pending);
+  --color-pending-ink: var(--pending-ink);
+  --color-pending-soft: var(--pending-soft);
+
   --shadow-card: var(--shadow-card);
   --shadow-pop: var(--shadow-pop);
 
@@ -170,6 +187,8 @@
   --color-rc-violation-ink: var(--rc-violation-ink);
   --color-rc-none: var(--rc-none);
   --color-rc-none-ink: var(--rc-none-ink);
+  --color-rc-pending: var(--rc-pending);
+  --color-rc-pending-ink: var(--rc-pending-ink);
 }
 
 @layer base {
@@ -243,6 +262,9 @@
     --rc-violation-ink: #ffffff;
     --rc-none: #6b7280;
     --rc-none-ink: #ffffff;
+    /* รอตรวจคลิป — same slate-periwinkle as light --pending; white text 4.33:1 */
+    --rc-pending: #6377b6;
+    --rc-pending-ink: #ffffff;
     background-color: var(--rc-bg);
     color: var(--rc-ink);
     color-scheme: light;

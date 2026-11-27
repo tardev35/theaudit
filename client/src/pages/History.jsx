@@ -10,6 +10,10 @@ import { fmtDate, fmtDateTime, fmtInt } from '../lib/format'
 import { useToast } from '../lib/toast'
 import { useApi } from '../lib/useApi'
 
+/** Batch rows have match/review/violation; PENDING is the rest of current_rows (until the API sends `pending`). */
+const withPending = (b) =>
+  b.pending !== undefined ? b : { ...b, pending: Math.max(0, (b.current_rows || 0) - (b.match || 0) - (b.review || 0) - (b.violation || 0)) }
+
 const SOURCE = {
   gsheet: { label: 'Google Sheet', icon: Link2 },
   xlsx: { label: 'ไฟล์ Excel', icon: FileSpreadsheet },
@@ -124,9 +128,10 @@ function Batches() {
                     <td className={TD}>
                       {b.current_rows > 0 ? (
                         <>
-                          <SegmentBar data={b} />
+                          <SegmentBar data={withPending(b)} />
                           <p className="mt-1 text-[11px] text-muted tabular-nums">
                             {fmtInt(b.current_rows)} แถว · R {fmtInt(b.review)} · V {fmtInt(b.violation)}
+                            {withPending(b).pending > 0 && <> · รอคลิป {fmtInt(withPending(b).pending)}</>}
                           </p>
                         </>
                       ) : (

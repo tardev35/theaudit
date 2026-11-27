@@ -11,6 +11,7 @@ import {
   Database,
   FileWarning,
   Headset,
+  Hourglass,
   Landmark,
   Minus,
   OctagonX,
@@ -30,13 +31,13 @@ import { AccountStatusBadge, BrandTag } from '../components/ui/badges'
 import { Button, Card, CardHeader, EmptyState, ErrorBanner, LoadingBlock, SegmentedControl, Stale, cx } from '../components/ui/ui'
 import { qs } from '../lib/api'
 import { useAuth } from '../lib/auth'
-import { DEPT_META } from '../lib/constants'
+import { DEPT_META, RESULT_META, exceptionCount } from '../lib/constants'
 import { useFilters } from '../lib/filters'
 import { fmtDate, fmtInt, fmtMoney, fmtPct, fmtRange, fmtShare, isNum, pct } from '../lib/format'
 import { useApi } from '../lib/useApi'
 
 /* ------------------------------------------------------------------ KPI */
-const KPI_COLOR = { accent: 'var(--accent)', good: 'var(--good)', warn: 'var(--warn)', crit: 'var(--crit)' }
+const KPI_COLOR = { accent: 'var(--accent)', good: 'var(--good)', warn: 'var(--warn)', crit: 'var(--crit)', pending: 'var(--pending)' }
 
 function Delta({ value, unit = '%', upIsGood, digits = 1 }) {
   if (!isNum(value)) return null
@@ -77,23 +78,37 @@ function KpiCard({ tone, icon: Icon, label, code, value, share, delta, footnote 
       </div>
       <div className="mt-2 flex items-center gap-2 text-[11px] text-muted">
         {delta}
-        {footnote && <span className="truncate">{footnote}</span>}
+        {footnote && (
+          <span className="truncate" title={footnote}>
+            {footnote}
+          </span>
+        )}
       </div>
     </div>
   )
 }
 
+/**
+ * Verdict shares are % of ALL rows in range (PENDING included). While rows are still
+ * PENDING the verdict mix is incomplete, so the change-vs-previous arrow is hidden.
+ */
 function KpiRow({ totals, prev, range }) {
   const t = totals
   const hasPrev = prev?.total > 0
+  const pending = t.pending || 0
+  const comparable = hasPrev && !pending && !prev.pending
   const totalDelta = hasPrev ? ((t.total - prev.total) / prev.total) * 100 : null
   const prevRange = range?.prevFrom ? fmtRange(range.prevFrom, range.prevTo) : ''
-  const shareDelta = (k) => (hasPrev && t.total > 0 ? pct(t[k], t.total) - pct(prev[k], prev.total) : null)
+  const shareDelta = (k) => (comparable && t.total > 0 ? pct(t[k], t.total) - pct(prev[k], prev.total) : null)
   const statusProps = (k, upIsGood) => ({
     value: fmtInt(t[k]),
     share: fmtShare(t[k], t.total),
-    delta: hasPrev ? <Delta value={shareDelta(k)} unit=" จุด" upIsGood={upIsGood} /> : null,
-    footnote: hasPrev ? `เทียบช่วงก่อน ${fmtShare(prev[k], prev.total)}` : 'สัดส่วนของรายการทั้งหมด',
+    delta: comparable ? <Delta value={shareDelta(k)} unit=" จุด" upIsGood={upIsGood} /> : null,
+    footnote: pending
+      ? `% ของทั้งหมด · รอตรวจคลิปอีก ${fmtInt(pending)}`
+      : hasPrev
+        ? `% ของทั้งหมด · ช่วงก่อน ${fmtShare(prev[k], prev.total)}`
+        : 'สัดส่วนของรายการทั้งหมด',
   })
   return (
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -112,11 +127,50 @@ function KpiRow({ totals, prev, range }) {
   )
 }
 
+/** รอตรวจคลิป — shown right below the verdict KPIs, never mixed into them. */
+function PendingBand({ totals, departments }) {
+  const t = totals
+  const by = Object.fromEntries((departments || []).map((d) => [d.key, d.pending || 0]))
+  const depts = ['deposit', 'withdraw', 'marketing', 'other'].filter((k) => by[k] > 0)
+  const decided = (t.total || 0) - (t.pending || 0)
+  return (
+    <div
+      className="kpi-tile flex flex-wrap items-center gap-x-6 gap-y-3 rounded-2xl border px-4 py-3 shadow-card"
+      style={{ '--kpi': KPI_COLOR.pending }}
+      role="status"
+      aria-label={`รอตรวจคลิป ${fmtInt(t.pending)} รายการ จาก ${fmtInt(t.total)} รายการ`}
+    >
+      <div className="flex items-center gap-3.5">
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-pending text-white shadow-[0_8px_20px_-10px_var(--kpi)]">
+          <Hourglass className="size-5" aria-hidden strokeWidth={2.2} />
+        </span>
+        <div className="min-w-0">
+          <p className="flex items-center gap-2 text-[13px] font-medium text-fg/85">
+            {RESULT_META.PENDING.th}
+            <span className="rounded border border-line-strong/70 px-1 text-[10px] leading-4 font-semibold tracking-wide text-muted">PENDING</span>
+          </p>
+          <p className="flex items-baseline gap-2 whitespace-nowrap">
+            <span className="text-[26px] leading-tight font-bold tracking-tight text-fg">{fmtInt(t.pending)}</span>
+            <span className="text-[13px] font-semibold text-fg/80">{fmtShare(t.pending, t.total)} ของรายการทั้งหมด</span>
+          </p>
+        </div>
+      </div>
+      <div className="min-w-[240px] flex-1 text-[13px] leading-relaxed">
+        <p className="text-fg">ตรวจ PEDPRO + สลิป Telegram แล้ว รอเทียบคลิป Statement ตอนปิดกะ</p>
+        <p className="text-xs text-muted">
+          ยังไม่มีผลตรวจสุดท้าย — ไม่ใช่เคสและไม่นับเป็นข้อสังเกต · มีผลตรวจแล้ว {fmtInt(decided)} รายการ
+          {depts.length > 0 && <> · {depts.map((k) => `${DEPT_META[k].short} ${fmtInt(by[k])}`).join(' · ')}</>}
+        </p>
+      </div>
+    </div>
+  )
+}
+
 /* ---------------------------------------------------------- departments */
 function DeptCard({ d, search, title, subtitle }) {
   const meta = DEPT_META[d.key]
   const Icon = meta.icon
-  const exc = (d.review || 0) + (d.violation || 0)
+  const exc = exceptionCount(d)
   return (
     <Link
       to={{ pathname: meta.path, search }}
@@ -132,18 +186,22 @@ function DeptCard({ d, search, title, subtitle }) {
         </div>
         <span className="rounded-md border border-good/30 bg-good-soft px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-good-ink">ใช้งานอยู่</span>
       </div>
-      <div className="mt-4 grid grid-cols-3 divide-x divide-line text-center">
-        <div>
-          <p className="text-lg font-bold text-fg">{fmtInt(d.total)}</p>
-          <p className="text-[11px] text-muted">รายการ</p>
+      <div className="mt-4 grid grid-cols-4 divide-x divide-line text-center" title="% คิดจากรายการทั้งหมดของฝ่าย">
+        <div className="min-w-0 px-1">
+          <p className="truncate text-lg font-bold text-fg">{fmtInt(d.total)}</p>
+          <p className="truncate text-[11px] text-muted">รายการ</p>
         </div>
-        <div>
-          <p className="text-lg font-bold text-fg">{fmtShare(d.match, d.total)}</p>
-          <p className="text-[11px] text-muted">ตรวจผ่าน</p>
+        <div className="min-w-0 px-1">
+          <p className="truncate text-lg font-bold text-fg">{fmtShare(d.match, d.total)}</p>
+          <p className="truncate text-[11px] text-muted">ตรวจผ่าน</p>
         </div>
-        <div>
-          <p className="text-lg font-bold text-fg">{fmtShare(exc, d.total)}</p>
-          <p className="text-[11px] text-muted">มีข้อสังเกต</p>
+        <div className="min-w-0 px-1">
+          <p className="truncate text-lg font-bold text-fg">{fmtShare(exc, d.total)}</p>
+          <p className="truncate text-[11px] text-muted">มีข้อสังเกต</p>
+        </div>
+        <div className="min-w-0 px-1">
+          <p className="truncate text-lg font-bold text-fg">{fmtShare(d.pending || 0, d.total)}</p>
+          <p className="truncate text-[11px] text-muted">รอตรวจคลิป</p>
         </div>
       </div>
       <SegmentBar data={d} className="mt-3" />
@@ -185,8 +243,8 @@ function FutureDeptCard({ d, badge, text, search, to, icon, title, subtitle }) {
 function Departments({ departments, front, search }) {
   const by = Object.fromEntries((departments || []).map((d) => [d.key, d]))
   const byFront = front ? Object.fromEntries(front.map((d) => [d.key, d])) : by
-  const get = (k) => by[k] || { key: k, total: 0, match: 0, review: 0, violation: 0 }
-  const getFront = (k) => byFront[k] || { key: k, total: 0, match: 0, review: 0, violation: 0 }
+  const get = (k) => by[k] || { key: k, total: 0, match: 0, review: 0, violation: 0, pending: 0 }
+  const getFront = (k) => byFront[k] || { key: k, total: 0, match: 0, review: 0, violation: 0, pending: 0 }
   return (
     <Card>
       <CardHeader icon={Building2} title="สถานะการตรวจสอบตามฝ่าย" subtitle="Audit status by department" actions={<StatusLegend compact />} />
@@ -264,7 +322,7 @@ function AmountRow({ icon: Icon, label, count, amount, tone, note }) {
 
 function AmountsCard({ totals }) {
   const t = totals
-  const exc = (t.review || 0) + (t.violation || 0)
+  const exc = exceptionCount(t)
   return (
     <Card className="xl:col-span-4">
       <CardHeader icon={Wallet} title="ยอดเงินในช่วงที่เลือก" subtitle="รวมยอดระบบ (บาท)" />
@@ -278,7 +336,7 @@ function AmountsCard({ totals }) {
           label="ยอดที่ต้องตรวจสอบ"
           count={`${fmtInt(exc)} รายการ`}
           amount={t.exceptionAmount}
-          note={`ผลตรวจไม่ใช่ MATCH · เคสค้างในช่วงนี้ ${fmtInt(t.openCases)}`}
+          note={`ผลตรวจ REVIEW / VIOLATION (ไม่รวมรอตรวจคลิป) · เคสค้างในช่วงนี้ ${fmtInt(t.openCases)}`}
         />
       </ul>
     </Card>
@@ -286,20 +344,23 @@ function AmountsCard({ totals }) {
 }
 
 /* ------------------------------------------------------- brand compare */
+const BRAND_GRID = 'grid-cols-[3rem_1fr_4rem_4.5rem_4.5rem]'
+
 function BrandRow({ b, onPick }) {
-  const exc = (b.review || 0) + (b.violation || 0)
+  const exc = exceptionCount(b)
   const excPct = pct(exc, b.total)
   return (
     <button
       type="button"
       onClick={() => onPick(b.brand)}
-      aria-label={`แบรนด์ ${b.brand}: ${fmtInt(b.total)} รายการ, MATCH ${fmtInt(b.match)}, REVIEW ${fmtInt(b.review)}, VIOLATION ${fmtInt(b.violation)}, ข้อสังเกต ${fmtPct(excPct)} — คลิกเพื่อกรองแบรนด์นี้`}
-      className="group grid w-full grid-cols-[3rem_1fr_4.5rem_4rem] items-center gap-3 rounded-lg px-2 py-2 text-left transition hover:bg-surface-2"
+      aria-label={`แบรนด์ ${b.brand}: ${fmtInt(b.total)} รายการ, MATCH ${fmtInt(b.match)}, REVIEW ${fmtInt(b.review)}, VIOLATION ${fmtInt(b.violation)}, รอตรวจคลิป ${fmtInt(b.pending || 0)}, ข้อสังเกต ${fmtPct(excPct)} — คลิกเพื่อกรองแบรนด์นี้`}
+      className={cx('group grid w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition hover:bg-surface-2', BRAND_GRID)}
     >
       <BrandTag code={b.brand} className="group-hover:ring-1 group-hover:ring-accent/40" />
       <SegmentBar data={b} />
       <span className="text-right text-sm font-semibold text-fg tabular-nums">{fmtInt(b.total)}</span>
       <span className={cx('text-right text-sm tabular-nums', excPct >= 20 ? 'font-semibold text-fg' : 'text-muted')}>{fmtPct(excPct)}</span>
+      <span className={cx('text-right text-sm tabular-nums', b.pending ? 'font-semibold text-pending-ink' : 'text-subtle')}>{b.pending ? fmtInt(b.pending) : '–'}</span>
     </button>
   )
 }
@@ -308,7 +369,7 @@ function BrandCompare({ brands, allBrands, onPick }) {
   const [order, setOrder] = useState('brand')
   const sorted = useMemo(() => {
     const list = [...(brands || [])]
-    if (order === 'exc') list.sort((a, b) => (pct(b.review + b.violation, b.total) || 0) - (pct(a.review + a.violation, a.total) || 0))
+    if (order === 'exc') list.sort((a, b) => (pct(exceptionCount(b), b.total) || 0) - (pct(exceptionCount(a), a.total) || 0))
     return list
   }, [brands, order])
   const half = Math.ceil(sorted.length / 2)
@@ -317,11 +378,12 @@ function BrandCompare({ brands, allBrands, onPick }) {
   const missing = (allBrands || []).filter((b) => !withData.has(b.code)).map((b) => b.code)
 
   const head = (
-    <div className="grid grid-cols-[3rem_1fr_4.5rem_4rem] gap-3 px-2 pb-1 text-[11px] font-semibold text-muted">
+    <div className={cx('grid gap-3 px-2 pb-1 text-[11px] font-semibold text-muted', BRAND_GRID)}>
       <span>แบรนด์</span>
-      <span>สัดส่วนผลตรวจ</span>
+      <span>สัดส่วนผลตรวจ (% ของทั้งหมด)</span>
       <span className="text-right">รายการ</span>
-      <span className="text-right">ข้อสังเกต</span>
+      <span className="text-right">% ข้อสังเกต</span>
+      <span className="text-right">รอตรวจคลิป</span>
     </div>
   )
 
@@ -330,7 +392,7 @@ function BrandCompare({ brands, allBrands, onPick }) {
       <CardHeader
         icon={Building2}
         title="เปรียบเทียบรายแบรนด์"
-        subtitle="สัดส่วน MATCH / REVIEW / VIOLATION ต่อแบรนด์ · คลิกแถวเพื่อกรองเฉพาะแบรนด์นั้น"
+        subtitle="สัดส่วน MATCH / REVIEW / VIOLATION / รอตรวจคลิป ต่อแบรนด์ · คลิกแถวเพื่อกรองเฉพาะแบรนด์นั้น"
         actions={
           <SegmentedControl
             size="sm"
@@ -441,6 +503,7 @@ function AccountsCard({ brand, from, to }) {
                           <SegmentBar data={a} />
                           <p className="mt-1 text-[11px] text-muted tabular-nums">
                             M {fmtInt(a.match)} · R {fmtInt(a.review)} · V {fmtInt(a.violation)}
+                            {a.pending > 0 && <> · รอคลิป {fmtInt(a.pending)}</>}
                           </p>
                         </td>
                         <td className="border-b border-line px-3 py-2">
@@ -471,7 +534,7 @@ function LatestExceptions({ rows, search, onOpen }) {
       <CardHeader
         icon={FileWarning}
         title="รายการที่มีข้อสังเกต (ล่าสุด)"
-        subtitle="8 รายการล่าสุดที่ผลตรวจไม่ใช่ MATCH"
+        subtitle="8 รายการล่าสุดที่ผลตรวจเป็น REVIEW / VIOLATION (ไม่รวมรอตรวจคลิป)"
         actions={
           <Link to={{ pathname: '/exceptions', search }} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-sm font-medium text-accent-ink hover:bg-accent-soft">
             ดูทั้งหมด <ArrowRight className="size-4" aria-hidden />
@@ -512,6 +575,7 @@ export default function Dashboard() {
       {data && (
         <Stale active={refreshing} className="flex flex-col gap-5">
           <KpiRow totals={totals} prev={data.prev} range={data.range} />
+          {totals?.pending > 0 && <PendingBand totals={totals} departments={data.departments} />}
           {empty ? (
             <Card>
               <EmptyState

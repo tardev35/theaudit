@@ -6,7 +6,7 @@ import TxnDrawer from '../components/txn/TxnDrawer'
 import { Button, Card, EmptyState, ErrorBanner, LoadingBlock, Pagination, SegmentedControl, Select, Stale, Switch, TONE, cx, inputCls } from '../components/ui/ui'
 import { api, apiUrl, qs } from '../lib/api'
 import { useAuth } from '../lib/auth'
-import { CASES, CASE_META, DEPARTMENTS, DEPT_META, RESULT_META } from '../lib/constants'
+import { CASES, CASE_META, CASE_RESULTS, DEPARTMENTS, DEPT_META, RESULT_META, hasCase } from '../lib/constants'
 import { useFilters } from '../lib/filters'
 import { fmtInt, fmtMoney, fmtRange } from '../lib/format'
 import { useToast } from '../lib/toast'
@@ -129,7 +129,8 @@ export default function Exceptions() {
   const selected = selState.key === selKey ? selState.ids : new Set()
   const setSelected = (ids) => setSelState({ key: selKey, ids })
   const selectable = can.write
-  const selectableRows = useMemo(() => rows.filter((r) => r.result !== 'MATCH'), [rows])
+  // only REVIEW / VIOLATION carry a case (the server refuses MATCH and PENDING)
+  const selectableRows = useMemo(() => rows.filter((r) => hasCase(r.result)), [rows])
 
   const onSort = (key) => setSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'desc' }))
   const hasFilters = result || department || search || useDates || caseList.join() !== 'open,checking'
@@ -151,7 +152,7 @@ export default function Exceptions() {
           <p className="text-xs text-muted">รายการตามตัวกรอง</p>
           <p className="text-2xl font-bold text-fg">{fmtInt(s?.total ?? 0)}</p>
         </div>
-        {['REVIEW', 'VIOLATION'].map((k) => {
+        {CASE_RESULTS.map((k) => {
           const m = RESULT_META[k]
           return (
             <div key={k} className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 shadow-card">
@@ -162,7 +163,7 @@ export default function Exceptions() {
                 <p className="text-xs text-muted">
                   {k} · {m.th}
                 </p>
-                <p className="text-2xl leading-tight font-bold text-fg">{fmtInt(s?.[k.toLowerCase()] ?? 0)}</p>
+                <p className="text-2xl leading-tight font-bold text-fg">{fmtInt(s?.[m.count] ?? 0)}</p>
               </div>
             </div>
           )
@@ -189,8 +190,7 @@ export default function Exceptions() {
               onChange={setResult}
               options={[
                 { value: '', label: 'ทุกผลตรวจ' },
-                { value: 'REVIEW', label: 'REVIEW', icon: RESULT_META.REVIEW.icon, tone: 'warn' },
-                { value: 'VIOLATION', label: 'VIOLATION', icon: RESULT_META.VIOLATION.icon, tone: 'crit' },
+                ...CASE_RESULTS.map((k) => ({ value: k, label: RESULT_META[k].label, icon: RESULT_META[k].icon, tone: RESULT_META[k].tone })),
               ]}
             />
             <Select value={department} onChange={(e) => setDepartment(e.target.value)} className="w-auto min-w-[140px]" aria-label="กรองฝ่าย">

@@ -82,7 +82,8 @@ rosterRouter.get('/summary', requireRole('viewer'), (req, res) => {
       `SELECT brand, COUNT(*) AS total, SUM(result = 'MATCH') AS match,
               SUM(result = 'REVIEW') AS review, SUM(result = 'VIOLATION') AS violation,
               SUM(result = 'REVIEW' AND COALESCE(case_status, 'open') <> 'resolved') AS openReview,
-              SUM(result = 'VIOLATION' AND COALESCE(case_status, 'open') <> 'resolved') AS openViolation
+              SUM(result = 'VIOLATION' AND COALESCE(case_status, 'open') <> 'resolved') AS openViolation,
+              SUM(result = 'PENDING') AS pending
        FROM transactions WHERE txn_date = ? AND side = ? GROUP BY brand`,
     )
     .all(date, side);
@@ -92,19 +93,20 @@ rosterRouter.get('/summary', requireRole('viewer'), (req, res) => {
     (a, b) => (sortOf.get(a) ?? 999) - (sortOf.get(b) ?? 999) || a.localeCompare(b),
   );
 
-  const groups = { pass: [], review: [], violation: [], none: [] };
+  const groups = { pass: [], pending: [], review: [], violation: [], none: [] };
   const brands = codes.map((brand) => {
     const staff = roster
       .filter((r) => r.brand === brand)
       .map(({ nickname, full_name, account_code, wallet }) => ({ nickname, full_name, account_code, wallet }));
-    const t = byBrand.get(brand) || { total: 0, match: 0, review: 0, violation: 0, openReview: 0, openViolation: 0 };
+    const t = byBrand.get(brand) || { total: 0, match: 0, review: 0, violation: 0, openReview: 0, openViolation: 0, pending: 0 };
     // A brand passes once every exception of the day has been resolved by the team (case_status = resolved).
-    const result = !t.total ? 'none' : t.openViolation ? 'violation' : t.openReview ? 'review' : 'pass';
+    // pending = no open exception but some rows still wait for the statement video (รอตรวจคลิป)
+    const result = !t.total ? 'none' : t.openViolation ? 'violation' : t.openReview ? 'review' : t.pending ? 'pending' : 'pass';
     groups[result].push(brand);
     return {
       brand, staff, staffCount: staff.length,
       total: t.total, match: t.match ?? 0, review: t.review ?? 0, violation: t.violation ?? 0,
-      openReview: t.openReview ?? 0, openViolation: t.openViolation ?? 0, result,
+      openReview: t.openReview ?? 0, openViolation: t.openViolation ?? 0, pending: t.pending ?? 0, result,
     };
   });
 

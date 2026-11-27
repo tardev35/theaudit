@@ -21,7 +21,7 @@ auditRouter.get('/results', requireRole('viewer'), (req, res) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || ''))) throw new HttpError(400, 'date ต้องเป็นรูปแบบ YYYY-MM-DD');
   const params = { brand, date: req.query.date };
   const where = ['t.brand = @brand', 't.txn_date = @date'];
-  const results = listParam(req.query.result).filter((r) => ['MATCH', 'REVIEW', 'VIOLATION'].includes(r));
+  const results = listParam(req.query.result).filter((r) => ['PENDING', 'MATCH', 'REVIEW', 'VIOLATION'].includes(r));
   if (results.length) {
     results.forEach((r, i) => (params[`r${i}`] = r));
     where.push(`t.result IN (${results.map((_, i) => `@r${i}`).join(', ')})`);
@@ -68,6 +68,7 @@ auditRouter.get('/reference', requireRole('viewer'), (_req, res) => {
     accounts: db.prepare('SELECT account_code, brand, wallet, owner, status, note FROM accounts ORDER BY brand, status, account_code').all(),
     rules: db.prepare('SELECT name, condition, result FROM rules ORDER BY sort').all(),
     results: {
+      PENDING: 'รอตรวจคลิป — ตรวจ PEDPRO + สลิปแล้ว รอเทียบวิดีโอ Statement (ไม่เปิดเคส)',
       MATCH: 'ถูกต้อง',
       REVIEW: 'มีข้อสงสัย / ต้องตรวจเพิ่ม (รวม "บัญชีอื่น" และคำที่ระบบไม่รู้จัก)',
       VIOLATION: 'ผิดกฎ เช่น โอนออกนอกระบบ / บัญชีผิดแบรนด์ / "ไม่ได้โอน"',

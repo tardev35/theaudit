@@ -6,26 +6,29 @@ import ReportTable, { sumOf } from '../components/ReportTable'
 import { AccountStatusBadge, BrandTag } from '../components/ui/badges'
 import { Card, EmptyState, ErrorBanner, LoadingBlock, SegmentedControl, Select, Stale, Tabs, cx } from '../components/ui/ui'
 import { apiUrl, qs } from '../lib/api'
-import { DEPARTMENTS, DEPT_META } from '../lib/constants'
+import { DEPARTMENTS, DEPT_META, exceptionCount } from '../lib/constants'
 import { useFilters } from '../lib/filters'
 import { fmtDate, fmtInt, fmtMoney, fmtRange, fmtShare } from '../lib/format'
 import { useApi } from '../lib/useApi'
 
 const n = (key) => ({ key, align: 'right', render: (r) => fmtInt(r[key]), total: (rows) => fmtInt(sumOf(rows, key)) })
 const amt = (key) => ({ key, align: 'right', render: (r) => fmtMoney(r[key] ?? 0), total: (rows) => fmtMoney(sumOf(rows, key)) })
+/** REVIEW + VIOLATION as % of all rows (PENDING rows count in the total, not as exceptions). */
 const excPct = {
   key: 'excPct',
   header: '% ข้อสังเกต',
   align: 'right',
-  value: (r) => (r.total ? ((r.review || 0) + (r.violation || 0)) / r.total : null),
-  render: (r) => fmtShare((r.review || 0) + (r.violation || 0), r.total),
+  value: (r) => (r.total ? exceptionCount(r) / r.total : null),
+  render: (r) => fmtShare(exceptionCount(r), r.total),
   total: (rows) => fmtShare(sumOf(rows, 'review') + sumOf(rows, 'violation'), sumOf(rows, 'total')),
 }
+const pendingCol = { ...n('pending'), header: 'รอตรวจคลิป', render: (r) => fmtInt(r.pending || 0) }
 const statusCols = [
   { ...n('total'), header: 'ทั้งหมด' },
   { ...n('match'), header: 'MATCH' },
   { ...n('review'), header: 'REVIEW' },
   { ...n('violation'), header: 'VIOLATION' },
+  pendingCol,
   excPct,
 ]
 
@@ -85,6 +88,7 @@ const ACCOUNT_COLUMNS = [
   { ...n('match'), header: 'MATCH' },
   { ...n('review'), header: 'REVIEW' },
   { ...n('violation'), header: 'VIOLATION' },
+  pendingCol,
   {
     key: 'mappingStatus',
     header: 'สถานะ Mapping',
@@ -202,11 +206,11 @@ export default function Reports() {
               rowKey={(r) => r.brand}
               rowClass={(r) => (brand && r.brand === brand ? 'bg-accent-soft' : '')}
               empty={empty}
-              minWidth={1180}
+              minWidth={1260}
             />
           )}
           {tab === 'daily' && (
-            <ReportTable key="daily" columns={DAILY_COLUMNS} rows={rows} rowKey={(r) => r.date} empty={empty} minWidth={900} maxHeight={dailyView === 'both' ? '420px' : undefined} />
+            <ReportTable key="daily" columns={DAILY_COLUMNS} rows={rows} rowKey={(r) => r.date} empty={empty} minWidth={980} maxHeight={dailyView === 'both' ? '420px' : undefined} />
           )}
           {tab === 'accounts' && (
             <ReportTable
@@ -216,7 +220,7 @@ export default function Reports() {
               rowKey={(r, i) => `${r.brand}|${r.account_code ?? '__none__'}|${i}`}
               rowClass={(r) => cx(accountFlag(r) === 'crit' && 'shadow-[inset_3px_0_0_var(--crit)]', accountFlag(r) === 'warn' && 'shadow-[inset_3px_0_0_var(--warn)]')}
               empty={empty}
-              minWidth={1300}
+              minWidth={1380}
             />
           )}
         </Stale>

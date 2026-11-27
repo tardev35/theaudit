@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   username       TEXT,
   customer_name  TEXT,
   channel        TEXT,
-  result         TEXT NOT NULL CHECK (result IN ('MATCH','REVIEW','VIOLATION')),
+  result         TEXT NOT NULL CHECK (result IN ('PENDING','MATCH','REVIEW','VIOLATION')), -- PENDING = รอตรวจคลิป
   result_label   TEXT NOT NULL,              -- label exactly as in the sheet, e.g. 'ไม่ได้โอน'
   detail         TEXT,
   extra          TEXT,                       -- JSON of unmapped columns
@@ -151,9 +151,51 @@ function addColumn(table, column, ddl) {
   if (!cols.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
 }
 addColumn('transactions', 'side', "TEXT NOT NULL DEFAULT 'front'"); // TrueWallet หน้าบ้าน | หลังบ้าน
+addColumn('transactions', 'slip_ref', 'TEXT'); // เลขอ้างอิงบนสลิป — the same ref on 2+ rows = one slip claimed twice
 addColumn('accounts', 'nickname', 'TEXT');
 addColumn('accounts', 'side', "TEXT NOT NULL DEFAULT 'front'");
-db.exec('CREATE INDEX IF NOT EXISTS ix_txn_side_date ON transactions(side, txn_date)');
+
+/**
+ * transactions.result gained 'PENDING' (รอตรวจคลิป). SQLite cannot alter a CHECK constraint, so a database created
+ * before that is rebuilt once: same columns (taken from the stored CREATE statement), all rows copied, in one transaction.
+ */
+function allowPendingResult() {
+  const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transactions'").get()?.sql;
+  if (!sql || sql.includes("'PENDING'")) return;
+  const OLD = "CHECK (result IN ('MATCH','REVIEW','VIOLATION'))";
+  if (!sql.includes(OLD)) throw new Error('transactions: unexpected result CHECK — migrate manually');
+  const createNew = sql
+    .replace(OLD, "CHECK (result IN ('PENDING','MATCH','REVIEW','VIOLATION'))")
+    .replace(/^CREATE TABLE\s+("?)transactions\1/, 'CREATE TABLE transactions_new');
+  const cols = db.prepare('PRAGMA table_info(transactions)').all().map((c) => c.name).join(', ');
+  const before = db.prepare('SELECT COUNT(*) AS n FROM transactions').get().n;
+  db.pragma('foreign_keys = OFF');
+  try {
+    db.transaction(() => {
+      db.exec(createNew);
+      db.exec(`INSERT INTO transactions_new (${cols}) SELECT ${cols} FROM transactions`);
+      const copied = db.prepare('SELECT COUNT(*) AS n FROM transactions_new').get().n;
+      if (copied !== before) throw new Error(`transactions rebuild copied ${copied} of ${before} rows`);
+      db.exec('DROP TABLE transactions');
+      db.exec('ALTER TABLE transactions_new RENAME TO transactions');
+    })();
+  } finally {
+    db.pragma('foreign_keys = ON');
+  }
+  console.log(`[db] transactions rebuilt to allow PENDING (${before} rows kept)`);
+}
+allowPendingResult();
+
+// (Re)create indexes — after a rebuild the old ones are gone.
+db.exec(`
+CREATE INDEX IF NOT EXISTS ix_txn_date_brand ON transactions(txn_date, brand);
+CREATE INDEX IF NOT EXISTS ix_txn_dept_date  ON transactions(department, txn_date);
+CREATE INDEX IF NOT EXISTS ix_txn_case       ON transactions(case_status, txn_date);
+CREATE INDEX IF NOT EXISTS ix_txn_source     ON transactions(source_key);
+CREATE INDEX IF NOT EXISTS ix_txn_batch      ON transactions(batch_id);
+CREATE INDEX IF NOT EXISTS ix_txn_side_date  ON transactions(side, txn_date);
+CREATE INDEX IF NOT EXISTS ix_txn_slip_ref   ON transactions(slip_ref) WHERE slip_ref IS NOT NULL;
+`);
 
 export const SIDES = ['front', 'back'];
 

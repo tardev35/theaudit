@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { ArrowDownToLine, ArrowLeftRight, ArrowRight, ArrowUpFromLine, BookUser, CircleCheck, Database, Headset, OctagonX, Store, TriangleAlert, Upload } from 'lucide-react'
+import { ArrowDownToLine, ArrowLeftRight, ArrowRight, ArrowUpFromLine, BookUser, CircleCheck, Database, Headset, Hourglass, OctagonX, Store, TriangleAlert, Upload } from 'lucide-react'
 import SegmentBar from '../../components/charts/SegmentBar'
 import StatusLegend from '../../components/charts/StatusLegend'
 import { Badge, Card, ErrorBanner, LoadingBlock, Stale, cx } from '../../components/ui/ui'
@@ -9,9 +9,9 @@ import { useFilters } from '../../lib/filters'
 import { fmtInt, fmtRange, fmtShare } from '../../lib/format'
 import { useApi } from '../../lib/useApi'
 
-function Stat({ icon: Icon, tone, label, value, sub }) {
+function Stat({ icon: Icon, tone, label, value, sub, className, surface = 'border-line bg-surface-2' }) {
   return (
-    <div className="min-w-0 rounded-xl border border-line bg-surface-2 px-3 py-2.5">
+    <div className={cx('min-w-0 rounded-xl border px-3 py-2.5', surface, className)}>
       <p className="flex items-center gap-1.5 truncate text-xs text-muted">
         <Icon className={cx('size-3.5 shrink-0', tone || 'text-subtle')} aria-hidden />
         <span className="truncate">{label}</span>
@@ -78,6 +78,17 @@ function FrontCard() {
                 <Stat icon={CircleCheck} tone="text-good-ink" label="MATCH · ตรวจผ่าน" value={fmtShare(t.match, t.total)} sub={fmtInt(t.match)} />
                 <Stat icon={TriangleAlert} tone="text-warn-ink" label="REVIEW" value={fmtInt(t.review)} />
                 <Stat icon={OctagonX} tone="text-crit-ink" label="VIOLATION" value={fmtInt(t.violation)} />
+                {t.pending > 0 && (
+                  <Stat
+                    icon={Hourglass}
+                    tone="text-pending-ink"
+                    label="รอตรวจคลิป (PEDPRO + สลิปตรวจแล้ว รอคลิป Statement — ยังไม่ใช่เคส)"
+                    value={fmtInt(t.pending)}
+                    sub={`${fmtShare(t.pending, t.total)} ของทั้งหมด`}
+                    surface="border-pending/35 bg-pending-soft"
+                    className="col-span-2 sm:col-span-4"
+                  />
+                )}
               </div>
               <div>
                 <SegmentBar data={t} />

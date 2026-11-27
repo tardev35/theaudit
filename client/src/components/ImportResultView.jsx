@@ -200,6 +200,7 @@ export default function ImportResultView({ result, linkSearch }) {
                           <SegmentBar data={c} />
                           <p className="mt-1 text-[11px] text-muted tabular-nums">
                             M {fmtInt(c.match)} · R {fmtInt(c.review)} · V {fmtInt(c.violation)}
+                            {c.pending > 0 && <> · รอคลิป {fmtInt(c.pending)}</>}
                           </p>
                         </>
                       ) : (

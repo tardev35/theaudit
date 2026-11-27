@@ -47,10 +47,10 @@ importsRouter.get('/', requireRole('viewer'), (req, res) => {
   const rows = db
     .prepare(
       `SELECT b.*, COALESCE(s.current_rows, 0) AS current_rows, COALESCE(s.match, 0) AS match,
-              COALESCE(s.review, 0) AS review, COALESCE(s.violation, 0) AS violation
+              COALESCE(s.review, 0) AS review, COALESCE(s.violation, 0) AS violation, COALESCE(s.pending, 0) AS pending
        FROM import_batches b
        LEFT JOIN (SELECT batch_id, COUNT(*) AS current_rows, SUM(result='MATCH') AS match,
-                         SUM(result='REVIEW') AS review, SUM(result='VIOLATION') AS violation
+                         SUM(result='REVIEW') AS review, SUM(result='VIOLATION') AS violation, SUM(result='PENDING') AS pending
                   FROM transactions GROUP BY batch_id) s ON s.batch_id = b.id
        ORDER BY b.id DESC LIMIT ? OFFSET ?`,
     )

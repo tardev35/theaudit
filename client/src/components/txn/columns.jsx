@@ -1,7 +1,7 @@
-import { ShieldAlert, ShieldX } from 'lucide-react'
-import { CASE_META, DEPT_META, TXN_TYPE_ICON, accountStatusMeta } from '../../lib/constants'
+import { Copy, ShieldAlert, ShieldX } from 'lucide-react'
+import { CASE_META, DEPT_META, TXN_TYPE_ICON, accountStatusMeta, hasCase } from '../../lib/constants'
 import { fmtAmount, fmtDateTime, fmtSheetTime, isNum } from '../../lib/format'
-import { BrandTag, CaseBadge, DeptChip, ResultBadge } from '../ui/badges'
+import { BrandTag, CaseBadge, DeptChip, ResultBadge, SlipDupBadge, isDupSlip } from '../ui/badges'
 import { Dash, TONE_TEXT, Trunc, cx } from '../ui/ui'
 
 /** system vs slip/clip mismatch (both present and different) */
@@ -48,13 +48,26 @@ function TypeCell({ v }) {
   )
 }
 
-function ResultCell({ r }) {
-  const c = CASE_META[r.case_status]
+/** Verdict + case icon (REVIEW / VIOLATION only); a duplicated slip wraps onto its own line. */
+function ResultCell({ r, showCase = true }) {
+  const c = showCase && hasCase(r.result) ? CASE_META[r.case_status] : null
   const CIcon = c?.icon
   return (
-    <span className="flex min-w-0 items-center gap-1.5">
+    <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
       <ResultBadge result={r.result} label={r.result_label} size="xs" />
-      {r.result !== 'MATCH' && CIcon && <CIcon className={cx('size-3.5 shrink-0', TONE_TEXT[c.tone])} aria-label={`เคส: ${c.th}`} title={`เคส: ${c.th}`} />}
+      {CIcon && <CIcon className={cx('size-3.5 shrink-0', TONE_TEXT[c.tone])} aria-label={`เคส: ${c.th}`} title={`เคส: ${c.th}`} />}
+      <SlipDupBadge txn={r} />
+    </span>
+  )
+}
+
+function SlipRefCell({ r }) {
+  if (!r.slip_ref) return <Dash />
+  return (
+    <span className="flex min-w-0 items-center gap-1">
+      {isDupSlip(r) && <Copy className="size-3.5 shrink-0" aria-hidden />}
+      <span className="truncate tabular-nums">{r.slip_ref}</span>
+      {isDupSlip(r) && <span className="shrink-0 text-[11px]">×{r.slip_ref_count}</span>}
     </span>
   )
 }
@@ -81,6 +94,12 @@ export const COL = {
     cellTitle: (r) => (mismatch(r.system_amount, r.slip_amount) ? 'ยอดในสลิปไม่ตรงกับยอดระบบ' : undefined),
   },
   slipInfo: { key: 'slipInfo', header: 'เวลาสลิป / บัญชีผู้โอน', width: 180, render: (r) => <Text v={r.slip_info} /> },
+  slipRef: {
+    key: 'slipRef', header: 'เลขอ้างอิงสลิป', width: 150,
+    render: (r) => <SlipRefCell r={r} />,
+    cellClass: (r) => (isDupSlip(r) ? MISMATCH_CELL : ''),
+    cellTitle: (r) => (isDupSlip(r) ? `สลิปซ้ำ: เลขอ้างอิงนี้ถูกใช้กับ ${r.slip_ref_count} รายการ — อาจเป็นสลิปปลอม` : r.slip_ref || undefined),
+  },
   clip: {
     key: 'clip', header: 'ยอดในคลิป', width: 96, align: 'right', sortKey: 'clip_amount',
     render: (r) => <Amount v={r.clip_amount} />,
@@ -94,7 +113,7 @@ export const COL = {
   channel: { key: 'channel', header: 'ช่องทาง', width: 128, render: (r) => <Text v={r.channel} /> },
   channelWd: { key: 'channelWd', header: 'ช่องทาง / คิว', width: 150, render: (r) => <Text v={r.channel} /> },
   result: { key: 'result', header: 'ผลตรวจ', width: 138, sortKey: 'result', render: (r) => <ResultCell r={r} /> },
-  resultOnly: { key: 'resultOnly', header: 'ผลตรวจ', width: 124, sortKey: 'result', render: (r) => <ResultBadge result={r.result} label={r.result_label} size="xs" /> },
+  resultOnly: { key: 'resultOnly', header: 'ผลตรวจ', width: 124, sortKey: 'result', render: (r) => <ResultCell r={r} showCase={false} /> },
   deptType: {
     key: 'deptType', header: 'ฝ่าย / ประเภท', width: 132,
     render: (r) => (
@@ -112,7 +131,7 @@ export const COL = {
 // Sheet order. Time is pinned left and the verdict pinned right while the wide sheet scrolls.
 const pin = (k) => (k === 'time' ? { ...COL.time, stickyLeft: true } : k === 'result' ? { ...COL.result, stickyRight: true } : COL[k])
 export const DEPOSIT_COLUMNS = ['time', 'brand', 'account', 'wallet', 'system', 'clip', 'username', 'customer', 'channel', 'result', 'detail'].map(pin)
-export const WITHDRAW_COLUMNS = ['time', 'brand', 'type', 'account', 'wallet', 'system', 'slip', 'slipInfo', 'clip', 'username', 'customerWd', 'channelWd', 'result', 'detail'].map(pin)
+export const WITHDRAW_COLUMNS = ['time', 'brand', 'type', 'account', 'wallet', 'system', 'slip', 'slipInfo', 'slipRef', 'clip', 'username', 'customerWd', 'channelWd', 'result', 'detail'].map(pin)
 // most informative columns first so a narrow screen scrolls away the least useful ones
 export const EXCEPTION_COLUMNS = ['datetime', 'brand', 'deptType', 'amount', 'resultOnly', 'case', 'detail', 'account', 'caseBy'].map((k) => COL[k])
 export const LATEST_COLUMNS = ['time', 'brand', 'deptType', 'amount', 'resultOnly', 'case', 'detail'].map((k) => COL[k])

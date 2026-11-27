@@ -76,7 +76,11 @@ docs/AUDIT-API.md คู่มือ Audit API สำหรับทีม audit
 - วันที่ในแถวเป็น `DD/MM HH:mm:ss` ไม่มีปี → ใช้ปีจาก title ของแท็บ (รองรับปี พ.ศ. และกะข้ามปีใหม่)
 - เวลาเก็บเป็น string local (`YYYY-MM-DD HH:MM:SS`, Asia/Bangkok) ตามที่อยู่ในชีท **ห้ามแปลง timezone**; กรองด้วย `txn_date`
 - `department`: ฝาก → `deposit`; ถอน และ โอนทุน → `withdraw`; `marketing`/`other` เผื่ออนาคต
-- `result` มีแค่ `MATCH | REVIEW | VIOLATION` ส่วน `result_label` เก็บคำในชีทตามจริง ค่าว่าง/คำที่ไม่รู้จักนับเป็น REVIEW
+- `result` = `PENDING | MATCH | REVIEW | VIOLATION`, `result_label` เก็บคำในชีทตามจริง; **ค่าว่าง/`รอตรวจคลิป` = PENDING**, คำที่ไม่รู้จักนับเป็น REVIEW
+  PENDING = ตรวจ PEDPRO + สลิปแล้ว รอวิดีโอ Statement: **ไม่มีเคส ไม่ใช่ exception** (exception = `result IN (REVIEW, VIOLATION)` — ห้ามใช้ `<> MATCH`)
+  ผลที่ตัดสินแล้ว (MATCH/REVIEW/VIOLATION) **ไม่ย้อนกลับเป็น PENDING** เมื่อมีการส่ง PENDING ซ้ำ (upsert คงผล/label/detail/เคสเดิม + เตือนใน warnings)
+  ตารางตัดสินรายการถอน (PEDPRO → สลิป → วิดีโอ) อยู่ใน docs/AUDIT-API.md หัวข้อ 4.1 — ยืนยันกับผู้ใช้แล้ว 28 พ.ย. 2026
+  `slip_ref` = เลขอ้างอิงสลิป (ไม่อยู่ใน row_key) — ซ้ำหลายแถว = สลิปใบเดียวถูกอ้างหลายรายการ (`slip_ref_count`)
   คำภาษาไทยที่ผู้ใช้กำหนดแล้ว (`normalize.js` → `VIOLATION_LABELS`): `ไม่ได้โอน` → VIOLATION, `บัญชีอื่น` → REVIEW
   เจอคำใหม่ในชีทให้ถามผู้ใช้ก่อนจัดกลุ่ม อย่าเดาเอง
 - alias แบรนด์ที่ยืนยันแล้ว: `TDD`→TD, `RCA`→RC, `WE`→WP (ใช้กับแท็บ คอลัมน์แบรนด์ และ Master Mapping เช่น `SM / WE` → `SM / WP`)

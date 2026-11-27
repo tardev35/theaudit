@@ -6,21 +6,34 @@ import {
   CircleCheckBig,
   CircleDot,
   Clock,
+  Hourglass,
   Layers,
   Megaphone,
   OctagonX,
   TriangleAlert,
 } from 'lucide-react'
 
-/** Audit results. Color by result; always shown with icon + label. */
-export const RESULTS = ['MATCH', 'REVIEW', 'VIOLATION']
+/**
+ * Audit results — the one shared definition. Color by result; always shown with icon + label.
+ * VERDICTS are final (MATCH / REVIEW / VIOLATION). PENDING (รอตรวจคลิป) = PEDPRO + slip checked,
+ * statement video not yet: no case, not an exception, never styled like REVIEW.
+ * `count` = key of the matching count in every API count block; `label` = compact chip text.
+ */
+export const VERDICTS = ['MATCH', 'REVIEW', 'VIOLATION']
+export const RESULTS = [...VERDICTS, 'PENDING']
+/** Results that carry a case (Exception Center, case workflow). */
+export const CASE_RESULTS = ['REVIEW', 'VIOLATION']
+export const hasCase = (result) => CASE_RESULTS.includes(result)
 export const RESULT_META = {
-  MATCH: { key: 'MATCH', th: 'ตรวจผ่าน', icon: CircleCheck, tone: 'good' },
-  REVIEW: { key: 'REVIEW', th: 'ต้องตรวจเพิ่ม', icon: TriangleAlert, tone: 'warn' },
-  VIOLATION: { key: 'VIOLATION', th: 'ผิดกฎ', icon: OctagonX, tone: 'crit' },
+  MATCH: { key: 'MATCH', count: 'match', label: 'MATCH', th: 'ตรวจผ่าน', en: 'Match', icon: CircleCheck, tone: 'good' },
+  REVIEW: { key: 'REVIEW', count: 'review', label: 'REVIEW', th: 'ต้องตรวจเพิ่ม', en: 'Review', icon: TriangleAlert, tone: 'warn' },
+  VIOLATION: { key: 'VIOLATION', count: 'violation', label: 'VIOLATION', th: 'ผิดกฎ', en: 'Violation', icon: OctagonX, tone: 'crit' },
+  PENDING: { key: 'PENDING', count: 'pending', label: 'รอตรวจคลิป', th: 'รอตรวจคลิป', en: 'Pending video', icon: Hourglass, tone: 'pending' },
 }
+/** REVIEW + VIOLATION of a count block (rows with a case). PENDING is not an exception. */
+export const exceptionCount = (c) => (c?.review || 0) + (c?.violation || 0)
 
-/** Case workflow for non-MATCH rows. Deliberately not status-colored. */
+/** Case workflow for REVIEW / VIOLATION rows. Deliberately not status-colored. */
 export const CASES = ['open', 'checking', 'resolved']
 export const CASE_META = {
   open: { key: 'open', th: 'เปิด', long: 'เปิด (รอตรวจ)', icon: CircleDot, tone: 'accent' },
@@ -62,5 +75,5 @@ export const SYNC_INTERVALS = [
   { value: 60, label: 'ทุก 60 นาที' },
 ]
 
-/** Status colors for charts — fixed across themes (dataviz status palette). */
+/** Status colors for charts — fixed across themes (dataviz status palette). PENDING is themed: see chartTheme.js. */
 export const STATUS_HEX = { MATCH: '#0aac23', REVIEW: '#fbb315', VIOLATION: '#dc3c3d' }

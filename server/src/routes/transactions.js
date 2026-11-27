@@ -5,9 +5,11 @@ import { HttpError, txnWhere, whereSql, addIn, listParam, intParam, toCsv, sendC
 
 export const TXN_SELECT = `
   SELECT t.id, t.brand, t.department, t.txn_type, t.txn_at, t.txn_date, t.account_code, t.wallet_account,
-         t.system_amount, t.slip_amount, t.slip_info, t.clip_amount, t.amount, t.username, t.customer_name,
+         t.system_amount, t.slip_amount, t.slip_info, t.slip_ref, t.clip_amount, t.amount, t.username, t.customer_name,
          t.channel, t.result, t.result_label, t.detail, t.extra, t.case_status, t.case_note, t.case_by,
-         t.case_at, t.batch_id, t.source_key, t.side, a.status AS account_status
+         t.case_at, t.batch_id, t.source_key, t.side, a.status AS account_status,
+         CASE WHEN t.slip_ref IS NULL THEN 0
+              ELSE (SELECT COUNT(*) FROM transactions s WHERE s.slip_ref = t.slip_ref) END AS slip_ref_count
   FROM transactions t
   LEFT JOIN accounts a ON a.account_code = t.account_code`;
 
@@ -33,7 +35,9 @@ const SORTS = {
   case_status: 't.case_status',
 };
 const CASE_STATUSES = ['open', 'checking', 'resolved'];
-const RESULTS = ['MATCH', 'REVIEW', 'VIOLATION'];
+const RESULTS = ['PENDING', 'MATCH', 'REVIEW', 'VIOLATION'];
+// Exceptions = rows that need a person: REVIEW / VIOLATION. PENDING (รอตรวจคลิป) is not judged yet.
+export const EXCEPTION_SQL = "t.result IN ('REVIEW','VIOLATION')";
 
 /** Full filter set for the transaction list / export. */
 export function buildTxnFilter(q) {
@@ -43,7 +47,7 @@ export function buildTxnFilter(q) {
     params.type = String(q.type);
   }
   addIn(where, params, 't.result', listParam(q.result).filter((r) => RESULTS.includes(r)), 'res');
-  if (q.exceptions === '1' || q.exceptions === 'true') where.push("t.result <> 'MATCH'");
+  if (q.exceptions === '1' || q.exceptions === 'true') where.push(EXCEPTION_SQL);
   addIn(where, params, 't.case_status', listParam(q.case).filter((c) => CASE_STATUSES.includes(c)), 'cs');
   if (q.account) {
     if (q.account === '__none__') where.push('t.account_code IS NULL');
@@ -52,6 +56,11 @@ export function buildTxnFilter(q) {
       params.account = String(q.account);
     }
   }
+  if (q.slip_ref) {
+    // every row claiming the same slip (fake-slip check)
+    where.push('t.slip_ref = @slip_ref');
+    params.slip_ref = String(q.slip_ref);
+  }
   if (q.channel) {
     where.push('t.channel = @channel');
     params.channel = String(q.channel);
@@ -59,7 +68,7 @@ export function buildTxnFilter(q) {
   const search = String(q.q ?? '').trim();
   if (search) {
     params.q = `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    const cols = ['username', 'customer_name', 'account_code', 'wallet_account', 'detail', 'slip_info', 'channel', 'result_label'];
+    const cols = ['username', 'customer_name', 'account_code', 'wallet_account', 'detail', 'slip_info', 'slip_ref', 'channel', 'result_label'];
     const parts = cols.map((c) => `t.${c} LIKE @q ESCAPE '\\'`);
     const num = Number(search.replace(/,/g, ''));
     if (search && Number.isFinite(num)) {
@@ -87,6 +96,7 @@ const CSV_COLUMNS = [
   { label: 'ยอดระบบ', key: 'system_amount' },
   { label: 'ยอดในสลิป Telegram', key: 'slip_amount' },
   { label: 'เวลาสลิป / บัญชีผู้โอน', key: 'slip_info' },
+  { label: 'เลขอ้างอิงสลิป', key: 'slip_ref' },
   { label: 'ยอดในคลิป', key: 'clip_amount' },
   { label: 'Username', key: 'username' },
   { label: 'ชื่อลูกค้า / ผู้รับ', key: 'customer_name' },
@@ -114,6 +124,7 @@ transactionsRouter.get('/', (req, res) => {
               COALESCE(SUM(t.result = 'MATCH'), 0) AS match,
               COALESCE(SUM(t.result = 'REVIEW'), 0) AS review,
               COALESCE(SUM(t.result = 'VIOLATION'), 0) AS violation,
+              COALESCE(SUM(t.result = 'PENDING'), 0) AS pending,
               COALESCE(SUM(t.system_amount), 0) AS systemAmount,
               COALESCE(SUM(t.clip_amount), 0) AS clipAmount
        FROM transactions t ${w}`,
@@ -176,6 +187,7 @@ transactionsRouter.patch('/:id', requireRole('auditor'), (req, res) => {
   const id = Number(req.params.id);
   const txn = getTxn(id);
   if (txn.result === 'MATCH') throw new HttpError(400, 'รายการ MATCH ไม่มีเคสให้อัปเดต');
+  if (txn.result === 'PENDING') throw new HttpError(400, 'รายการนี้ยังรอตรวจคลิป — ยังไม่มีเคส');
   const { status, note } = validateCase(req.body || {});
   db.prepare(
     `UPDATE transactions SET
@@ -199,7 +211,7 @@ transactionsRouter.post('/bulk-case', requireRole('auditor'), (req, res) => {
       `UPDATE transactions SET case_status = @status,
          case_note = CASE WHEN @setNote THEN @note ELSE case_note END,
          case_by = @by, case_at = datetime('now','localtime'), updated_at = datetime('now','localtime')
-       WHERE id IN (SELECT value FROM json_each(@ids)) AND result <> 'MATCH'`,
+       WHERE id IN (SELECT value FROM json_each(@ids)) AND result IN ('REVIEW','VIOLATION')`,
     )
     .run({ ids: JSON.stringify(ids), status, setNote: note === undefined ? 0 : 1, note: note ?? null, by: req.user.username });
   logActivity(req.user.username, 'case.bulk_update', { count: info.changes, status, note });

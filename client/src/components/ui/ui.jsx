@@ -11,6 +11,7 @@ export const TONE = {
   crit: 'bg-crit-soft text-crit-ink border-crit/30',
   accent: 'bg-accent-soft text-accent-ink border-accent/30',
   info: 'bg-info-soft text-info-ink border-info/30',
+  pending: 'bg-pending-soft text-pending-ink border-pending/35',
   neutral: 'bg-surface-3 text-muted border-line',
 }
 export const TONE_TEXT = {
@@ -19,6 +20,7 @@ export const TONE_TEXT = {
   crit: 'text-crit-ink',
   accent: 'text-accent-ink',
   info: 'text-info-ink',
+  pending: 'text-pending-ink',
   neutral: 'text-muted',
 }
 export const TONE_DOT = {
@@ -27,6 +29,7 @@ export const TONE_DOT = {
   crit: 'bg-crit',
   accent: 'bg-accent',
   info: 'bg-info',
+  pending: 'bg-pending',
   neutral: 'bg-subtle',
 }
 

@@ -12,6 +12,7 @@ export const FIELD_ALIASES = {
   system_amount: ['ยอดระบบ', 'systemamount'],
   slip_amount: ['ยอดในสลิปtelegram', 'ยอดในสลิป', 'slipamount'],
   slip_info: ['เวลาสลิปบัญชีผู้โอน', 'เวลาสลิป', 'slipinfo'],
+  slip_ref: ['เลขอ้างอิงสลิป', 'หมายเลขอ้างอิง', 'เลขอ้างอิง', 'slipref', 'reference'],
   clip_amount: ['ยอดในคลิป', 'clipamount'],
   username: ['username', 'ยูสเซอร์เนม', 'ยูสเซอร์'],
   customer_name: ['ชื่อลูกค้าผู้รับ', 'ชื่อลูกค้า', 'customername', 'customer'],
@@ -29,6 +30,7 @@ export const FIELD_LABELS = {
   system_amount: 'ยอดระบบ',
   slip_amount: 'ยอดในสลิป Telegram',
   slip_info: 'เวลาสลิป / บัญชีผู้โอน',
+  slip_ref: 'เลขอ้างอิงสลิป',
   clip_amount: 'ยอดในคลิป',
   username: 'Username',
   customer_name: 'ชื่อลูกค้า / ผู้รับ',
@@ -188,12 +190,16 @@ export function departmentOf(type) {
 // 'ไม่ได้โอน' = PEDPRO shows a withdrawal as successful but no transfer exists -> VIOLATION.
 // 'บัญชีอื่น' = paid from another account, not in this shift's clip -> stays REVIEW (the default).
 const VIOLATION_LABELS = ['ไม่ได้โอน'];
+// Two-phase audit (agreed 2026-11-28): PEDPRO + slip checked during the day, statement video at shift end.
+// Until the video is read the verdict is PENDING (รอตรวจคลิป) — no case, not an exception. An empty result is PENDING too.
+const PENDING_LABELS = ['รอตรวจคลิป', 'รอตรวจ', 'รอคลิป', 'รอตรวจวิดีโอ', 'PENDING'];
 
-/** Map the sheet's result label to one of MATCH | REVIEW | VIOLATION. Unknown labels count as REVIEW. */
+/** Map the sheet's result label to PENDING | MATCH | REVIEW | VIOLATION. Unknown labels count as REVIEW. */
 export function normalizeResult(value) {
   const label = String(value ?? '').trim();
   const u = label.toUpperCase();
-  if (!label) return { result: 'REVIEW', label: 'ไม่มีผลตรวจ' };
+  if (!label) return { result: 'PENDING', label: 'รอตรวจคลิป' };
+  if (PENDING_LABELS.includes(label) || PENDING_LABELS.includes(u)) return { result: 'PENDING', label: label === 'PENDING' ? 'รอตรวจคลิป' : label };
   if (u === 'MATCH' || u === 'VALID' || label === 'ถูกต้อง' || label === 'ผ่าน') return { result: 'MATCH', label };
   if (u.includes('VIOLATION') || label.includes('ผิดกฎ') || VIOLATION_LABELS.includes(label)) {
     return { result: 'VIOLATION', label };
@@ -309,6 +315,7 @@ export function normalizeTable(table, opts) {
       system_amount: amounts.system_amount,
       slip_amount: amounts.slip_amount,
       slip_info: cleanText(raw.slip_info) ?? (badAmount ? cleanText(raw.slip_amount) : null),
+      slip_ref: cleanText(raw.slip_ref),
       clip_amount: amounts.clip_amount,
       amount: amounts.system_amount ?? amounts.slip_amount ?? amounts.clip_amount ?? null,
       username: cleanText(raw.username),

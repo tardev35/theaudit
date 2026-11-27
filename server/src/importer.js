@@ -11,13 +11,13 @@ const SAMPLE_SIZE = 20;
 const upsertSql = db.prepare(`
 INSERT INTO transactions (
   row_key, batch_id, source_key, brand, department, txn_type, txn_at, txn_date,
-  account_code, wallet_account, system_amount, slip_amount, slip_info, clip_amount, amount,
+  account_code, wallet_account, system_amount, slip_amount, slip_info, slip_ref, clip_amount, amount,
   username, customer_name, channel, result, result_label, detail, extra, side, case_status
 ) VALUES (
   @row_key, @batch_id, @source_key, @brand, @department, @txn_type, @txn_at, @txn_date,
-  @account_code, @wallet_account, @system_amount, @slip_amount, @slip_info, @clip_amount, @amount,
+  @account_code, @wallet_account, @system_amount, @slip_amount, @slip_info, @slip_ref, @clip_amount, @amount,
   @username, @customer_name, @channel, @result, @result_label, @detail, @extra, @side,
-  CASE WHEN @result = 'MATCH' THEN NULL ELSE 'open' END
+  CASE WHEN @result IN ('MATCH', 'PENDING') THEN NULL ELSE 'open' END
 )
 ON CONFLICT(row_key) DO UPDATE SET
   batch_id = excluded.batch_id,
@@ -29,23 +29,27 @@ ON CONFLICT(row_key) DO UPDATE SET
   wallet_account = excluded.wallet_account,
   slip_amount = excluded.slip_amount,
   slip_info = excluded.slip_info,
+  slip_ref = excluded.slip_ref,
   clip_amount = excluded.clip_amount,
   amount = excluded.amount,
   customer_name = excluded.customer_name,
-  result = excluded.result,
-  result_label = excluded.result_label,
-  detail = excluded.detail,
+  -- A final verdict never falls back to PENDING (e.g. the daytime batch re-sent after the shift-end video check):
+  -- keep result / label / detail / case as they are; slip and clip fields above still update.
+  result = CASE WHEN excluded.result = 'PENDING' AND transactions.result <> 'PENDING' THEN transactions.result ELSE excluded.result END,
+  result_label = CASE WHEN excluded.result = 'PENDING' AND transactions.result <> 'PENDING' THEN transactions.result_label ELSE excluded.result_label END,
+  detail = CASE WHEN excluded.result = 'PENDING' AND transactions.result <> 'PENDING' THEN transactions.detail ELSE excluded.detail END,
   extra = excluded.extra,
-  -- keep the auditor's case work; re-open only when a MATCH row turns into an exception
+  -- keep the auditor's case work; open a case only when a row becomes REVIEW / VIOLATION
   case_status = CASE
-    WHEN excluded.result = 'MATCH' THEN NULL
+    WHEN excluded.result = 'PENDING' AND transactions.result <> 'PENDING' THEN transactions.case_status
+    WHEN excluded.result IN ('MATCH', 'PENDING') THEN NULL
     WHEN transactions.case_status IS NULL THEN 'open'
     ELSE transactions.case_status END,
   updated_at = datetime('now','localtime')
 `);
 const CHANGE_FIELDS = [
   'department', 'account_code', 'wallet_account', 'slip_amount', 'slip_info', 'clip_amount', 'amount',
-  'customer_name', 'result', 'result_label', 'detail', 'extra', 'side',
+  'customer_name', 'result', 'result_label', 'detail', 'extra', 'side', 'slip_ref',
 ];
 const existingSql = db.prepare(`SELECT ${CHANGE_FIELDS.join(', ')} FROM transactions WHERE row_key = ?`);
 
@@ -78,7 +82,7 @@ export function migrateRowKeys() {
 }
 
 function countResults(records) {
-  const counts = { match: 0, review: 0, violation: 0 };
+  const counts = { pending: 0, match: 0, review: 0, violation: 0 };
   for (const r of records) counts[r.result.toLowerCase()]++;
   return counts;
 }
@@ -86,7 +90,7 @@ function countResults(records) {
 function emptySheetResult(name, kind) {
   return {
     name, kind, brand: null, date: null, shift: null, title: null, rows: 0,
-    counts: { match: 0, review: 0, violation: 0 },
+    counts: { pending: 0, match: 0, review: 0, violation: 0 },
     inserted: 0, updated: 0, unchanged: 0, removed: 0, errors: [], warnings: [], sample: [], batchId: null,
   };
 }
@@ -146,15 +150,23 @@ function importTransactionsTable(table, opts) {
   db.transaction(() => {
     // Diff first: an unchanged re-sync (e.g. auto-sync every few minutes) writes nothing and creates no batch.
     const changed = [];
+    let keptFinal = 0;
     for (const rec of recs) {
       const before = existingSql.get(rec.row_key);
+      // Mirrors the upsert: PENDING never overwrites a final verdict, so compare against what will really be stored.
+      const keep = before && rec.result === 'PENDING' && before.result !== 'PENDING';
+      if (keep) keptFinal++;
+      const eff = keep ? { ...rec, result: before.result, result_label: before.result_label, detail: before.detail } : rec;
       if (!before) {
         out.inserted++;
         changed.push(rec);
-      } else if (CHANGE_FIELDS.some((f) => (before[f] ?? null) !== (rec[f] ?? null))) {
+      } else if (CHANGE_FIELDS.some((f) => (before[f] ?? null) !== (eff[f] ?? null))) {
         out.updated++;
         changed.push(rec);
       } else out.unchanged++;
+    }
+    if (keptFinal) {
+      out.warnings.unshift(`${keptFinal} แถวมีผลตรวจสุดท้ายแล้ว — ระบบคงผลเดิมไว้ ไม่ย้อนกลับเป็น "รอตรวจคลิป"`);
     }
     let stale = [];
     if (allowRemoval) {

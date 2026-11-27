@@ -1,12 +1,14 @@
+import { RESULT_META } from '../../lib/constants'
 import { fmtInt, fmtShare } from '../../lib/format'
 import { cx } from '../ui/ui'
 import { STATUS_SERIES } from './chartTheme'
 
 /**
- * Thin segmented bar (dataviz "Figures"): one whole split into MATCH / REVIEW /
- * VIOLATION. 8px, fully rounded ends, 2px surface gap between parts, no text on
- * the bar — the row beside it carries the figures. Parts at zero draw nothing.
- * Each part has a hover tooltip (value leads, label follows).
+ * Thin segmented bar (dataviz "Figures"): one whole (all rows) split into MATCH /
+ * REVIEW / VIOLATION / PENDING (รอตรวจคลิป). 8px, fully rounded ends, 2px surface
+ * gap between parts, no text on the bar — the row beside it carries the figures.
+ * Parts at zero draw nothing. Each part has a hover tooltip (value leads, label
+ * follows; share is of all rows).
  */
 export default function SegmentBar({ data, height = 8, className }) {
   const total = STATUS_SERIES.reduce((a, s) => a + (data?.[s.key] || 0), 0)
@@ -31,7 +33,7 @@ export default function SegmentBar({ data, height = 8, className }) {
                 <span className="inline-block h-0.5 w-3 rounded" style={{ background: s.color }} />
                 <span className="font-semibold text-fg tabular-nums">{fmtInt(v)}</span>
                 <span className="text-muted">
-                  {s.result} · {fmtShare(v, total)}
+                  {RESULT_META[s.result].label} · {fmtShare(v, total)}
                 </span>
               </span>
             </span>
