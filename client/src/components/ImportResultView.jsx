@@ -12,6 +12,7 @@ const KIND = {
   transactions: { label: 'รายการตรวจสอบ', tone: 'accent' },
   accounts: { label: 'Master Mapping', tone: 'info' },
   rules: { label: 'Rule Setting', tone: 'info' },
+  roster: { label: 'ทะเบียนบัญชี', tone: 'info' },
   skipped: { label: 'ข้าม', tone: 'neutral' },
 }
 
@@ -182,9 +183,9 @@ export default function ImportResultView({ result, linkSearch }) {
                       </Badge>
                     </td>
                     <td className="border-b border-line px-3 py-2">
-                      {s.kind === 'transactions' ? (
+                      {s.kind === 'transactions' || (s.kind === 'roster' && s.date) ? (
                         <span className="flex flex-wrap items-center gap-1.5">
-                          <BrandTag code={s.brand} />
+                          {s.brand && <BrandTag code={s.brand} />}
                           <span className="text-fg">{s.date ? fmtDate(s.date) : '–'}</span>
                           {s.shift && <span className="text-xs text-muted">· {s.shift}</span>}
                         </span>
@@ -208,9 +209,13 @@ export default function ImportResultView({ result, linkSearch }) {
                     {!dryRun && (
                       <td className="border-b border-line px-3 py-2 text-right whitespace-nowrap tabular-nums">
                         {fmtInt(s.inserted)} / {fmtInt(s.updated)} / {fmtInt(s.unchanged)} / {fmtInt(s.removed)}
-                        {s.kind === 'transactions' && s.brand && s.date && (
+                        {((s.kind === 'transactions' && s.brand) || s.kind === 'roster') && s.date && (
                           <Link
-                            to={`/deposit?brand=${encodeURIComponent(s.brand)}&from=${s.date}&to=${s.date}`}
+                            to={
+                              s.kind === 'roster'
+                                ? `/truewallet/front/register/roster?from=${s.date}&to=${s.date}`
+                                : `/truewallet/front/deposit?brand=${encodeURIComponent(s.brand)}&from=${s.date}&to=${s.date}`
+                            }
                             onClick={(e) => e.stopPropagation()}
                             className="ml-2 inline-flex items-center gap-0.5 text-xs font-medium text-accent-ink hover:underline"
                           >

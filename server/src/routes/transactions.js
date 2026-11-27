@@ -7,7 +7,7 @@ export const TXN_SELECT = `
   SELECT t.id, t.brand, t.department, t.txn_type, t.txn_at, t.txn_date, t.account_code, t.wallet_account,
          t.system_amount, t.slip_amount, t.slip_info, t.clip_amount, t.amount, t.username, t.customer_name,
          t.channel, t.result, t.result_label, t.detail, t.extra, t.case_status, t.case_note, t.case_by,
-         t.case_at, t.batch_id, t.source_key, a.status AS account_status
+         t.case_at, t.batch_id, t.source_key, t.side, a.status AS account_status
   FROM transactions t
   LEFT JOIN accounts a ON a.account_code = t.account_code`;
 

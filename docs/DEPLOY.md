@@ -111,6 +111,6 @@ curl -s https://theaudit.center/api/health
 
 ## Flow ของ Cowork
 
-โค้ดใน prompt (docs/AUDIT-API.md หัวข้อ 8) เรียก `/api/audit/...` แบบไม่ระบุโดเมน จึงใช้ได้เลย
+โค้ดใน prompt (docs/AUDIT-API.md หัวข้อ 8) เรียก `https://theaudit.center/api/audit/...` แบบระบุโดเมนเต็ม (รันผิดแท็บแล้วเบราว์เซอร์บล็อก ข้อมูลไม่หลุด)
 ตั้ง `<BASE>` = `https://theaudit.center` และล็อกอินบัญชี `claude-audit` (สิทธิ์ auditor) ค้างไว้ใน Chrome ที่ Cowork ใช้
 (การล็อกอินหมดอายุตาม `SESSION_DAYS` → Claude จะได้ 401 แล้วหยุดแจ้งผู้ใช้ ให้คนล็อกอินใหม่)

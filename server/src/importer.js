@@ -1,7 +1,7 @@
 // Import pipeline: workbook / table -> normalized records -> upsert into SQLite.
 import * as XLSX from 'xlsx';
-import { db, brandResolver, logActivity, setSetting, getSetting } from './db.js';
-import { normalizeTable, normHeader, mapHeaders, rowKeyBase, rowKey, ROW_KEY_VERSION } from './normalize.js';
+import { db, brandResolver, logActivity, setSetting, getSetting, SIDES } from './db.js';
+import { normalizeTable, normHeader, mapHeaders, parseTitle, rowKeyBase, rowKey, ROW_KEY_VERSION } from './normalize.js';
 import { HttpError } from './http.js';
 
 // "SF 21-11", "TDD 21-11", "KB 2-12"
@@ -12,17 +12,18 @@ const upsertSql = db.prepare(`
 INSERT INTO transactions (
   row_key, batch_id, source_key, brand, department, txn_type, txn_at, txn_date,
   account_code, wallet_account, system_amount, slip_amount, slip_info, clip_amount, amount,
-  username, customer_name, channel, result, result_label, detail, extra, case_status
+  username, customer_name, channel, result, result_label, detail, extra, side, case_status
 ) VALUES (
   @row_key, @batch_id, @source_key, @brand, @department, @txn_type, @txn_at, @txn_date,
   @account_code, @wallet_account, @system_amount, @slip_amount, @slip_info, @clip_amount, @amount,
-  @username, @customer_name, @channel, @result, @result_label, @detail, @extra,
+  @username, @customer_name, @channel, @result, @result_label, @detail, @extra, @side,
   CASE WHEN @result = 'MATCH' THEN NULL ELSE 'open' END
 )
 ON CONFLICT(row_key) DO UPDATE SET
   batch_id = excluded.batch_id,
   source_key = COALESCE(excluded.source_key, transactions.source_key),
   department = excluded.department,
+  side = excluded.side,
   -- fields auditors fill in / correct while re-auditing (not part of row_key)
   account_code = excluded.account_code,
   wallet_account = excluded.wallet_account,
@@ -44,7 +45,7 @@ ON CONFLICT(row_key) DO UPDATE SET
 `);
 const CHANGE_FIELDS = [
   'department', 'account_code', 'wallet_account', 'slip_amount', 'slip_info', 'clip_amount', 'amount',
-  'customer_name', 'result', 'result_label', 'detail', 'extra',
+  'customer_name', 'result', 'result_label', 'detail', 'extra', 'side',
 ];
 const existingSql = db.prepare(`SELECT ${CHANGE_FIELDS.join(', ')} FROM transactions WHERE row_key = ?`);
 
@@ -109,6 +110,8 @@ function importTransactionsTable(table, opts) {
   out.title = opts.title || norm.titleInfo.title || null;
   out.shift = opts.shift || norm.titleInfo.shift || null;
   const recs = norm.records;
+  const side = opts.side || 'front'; // everything imported so far is TrueWallet หน้าบ้าน
+  for (const r of recs) r.side = side;
   out.rows = recs.length;
   out.counts = countResults(recs);
 
@@ -212,19 +215,37 @@ function importAccounts(table, { name, dryRun }) {
   return saveAccounts(rows, { out, dryRun, replace: false });
 }
 
+/** "WE" -> "WP", "SM / WE" -> "SM / WP"; unknown codes are kept as written (upper-cased). */
+export function canonicalBrandText(text, resolveBrand = brandResolver()) {
+  return text
+    ? String(text).split(/\s*[/,]\s*/).filter(Boolean).map((b) => resolveBrand(b) || b.trim().toUpperCase()).join(' / ')
+    : null;
+}
+
+export const cleanText = (v) => (v == null ? null : String(v).trim() || null);
+
+/** "1234" -> "*1234"; keeps "*1234" and anything non-numeric as written. */
+export function normalizeWallet(v) {
+  const s = cleanText(v);
+  return s && /^\d{3,6}$/.test(s) ? `*${s}` : s;
+}
+
+/** Nickname from an account code like "TW-ยี่-สมหญิง-1234" ("รอระบุ" = not known yet). */
+export function nicknameFromAccountCode(code) {
+  const parts = String(code || '').split('-');
+  const nick = parts.length >= 3 ? parts[1].trim() : '';
+  return nick && nick !== 'รอระบุ' ? nick : null;
+}
+
 /** Upsert accounts (Master Mapping). replace=true also deletes accounts not in the list. */
 function saveAccounts(input, { out, dryRun, replace }) {
   const resolveBrand = brandResolver();
-  // "WE" -> "WP", "SM / WE" -> "SM / WP"; unknown codes are kept as written.
-  const canonicalBrands = (text) =>
-    text
-      ? String(text).split(/\s*[/,]\s*/).filter(Boolean).map((b) => resolveBrand(b) || b.toUpperCase()).join(' / ')
-      : null;
-  const clean = (v) => (v == null ? null : String(v).trim() || null);
   const rows = input.map((a) => ({
     account_code: String(a.account_code).trim(),
-    brand: canonicalBrands(clean(a.brand)) || '-',
-    wallet: clean(a.wallet), owner: clean(a.owner), status: clean(a.status), note: clean(a.note),
+    brand: canonicalBrandText(cleanText(a.brand), resolveBrand) || '-',
+    wallet: normalizeWallet(a.wallet), owner: cleanText(a.owner), status: cleanText(a.status), note: cleanText(a.note),
+    nickname: cleanText(a.nickname) ?? nicknameFromAccountCode(a.account_code),
+    side: SIDES.includes(a.side) ? a.side : null, // null = keep what is stored (sheets don't carry it)
   }));
   out.rows = rows.length;
   if (dryRun) {
@@ -233,10 +254,13 @@ function saveAccounts(input, { out, dryRun, replace }) {
   }
   db.transaction(() => {
     const up = db.prepare(`
-      INSERT INTO accounts (account_code, brand, wallet, owner, status, note, updated_at)
-      VALUES (@account_code, @brand, @wallet, @owner, @status, @note, datetime('now','localtime'))
+      INSERT INTO accounts (account_code, brand, wallet, owner, status, note, nickname, side, updated_at)
+      VALUES (@account_code, @brand, @wallet, @owner, @status, @note, @nickname, COALESCE(@side, 'front'), datetime('now','localtime'))
       ON CONFLICT(account_code) DO UPDATE SET brand = excluded.brand, wallet = excluded.wallet,
-        owner = excluded.owner, status = excluded.status, note = excluded.note, updated_at = excluded.updated_at`);
+        owner = excluded.owner, status = excluded.status, note = excluded.note,
+        nickname = COALESCE(excluded.nickname, accounts.nickname),
+        side = CASE WHEN @side IS NULL THEN accounts.side ELSE excluded.side END,
+        updated_at = excluded.updated_at`);
     const exists = db.prepare('SELECT 1 FROM accounts WHERE account_code = ?');
     for (const row of rows) {
       const existed = exists.get(row.account_code);
@@ -313,20 +337,30 @@ const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
  * mode 'upsert' (default) adds/updates rows; mode 'replace' = the payload is the complete brand-day(-shift),
  * so stored rows of that scope that are not in the payload are removed (same semantics as a sheet tab).
  */
+/** Compact form: column names once + rows as arrays (far fewer tokens for Claude to write than objects). */
+function expandCompactRows(b) {
+  if (b.columns === undefined) return;
+  if (!Array.isArray(b.columns) || !b.columns.length || b.columns.some((c) => typeof c !== 'string')) {
+    throw new HttpError(400, 'columns ต้องเป็น array ของชื่อคอลัมน์ (ข้อความ)');
+  }
+  if (!Array.isArray(b.rows)) throw new HttpError(400, 'rows ต้องเป็น array');
+  b.rows = b.rows.map((row, i) => {
+    if (!Array.isArray(row)) throw new HttpError(400, `rows[${i}] ต้องเป็น array เมื่อส่ง columns`);
+    if (row.length > b.columns.length) throw new HttpError(400, `rows[${i}] มี ${row.length} ช่อง แต่ columns มี ${b.columns.length}`);
+    return Object.fromEntries(b.columns.map((c, j) => [c, row[j] ?? null]));
+  });
+}
+
+function sideParam(value) {
+  const side = value ?? 'front';
+  if (!SIDES.includes(side)) throw new HttpError(400, 'side ต้องเป็น "front" (หน้าบ้าน) หรือ "back" (หลังบ้าน)');
+  return side;
+}
+
 export function importAuditResults(body, { actor }) {
   const b = { ...(body || {}) };
-  // Compact form: column names once + rows as arrays (far fewer tokens for Claude to write than objects).
-  if (b.columns !== undefined) {
-    if (!Array.isArray(b.columns) || !b.columns.length || b.columns.some((c) => typeof c !== 'string')) {
-      throw new HttpError(400, 'columns ต้องเป็น array ของชื่อคอลัมน์ (ข้อความ)');
-    }
-    if (!Array.isArray(b.rows)) throw new HttpError(400, 'rows ต้องเป็น array');
-    b.rows = b.rows.map((row, i) => {
-      if (!Array.isArray(row)) throw new HttpError(400, `rows[${i}] ต้องเป็น array เมื่อส่ง columns`);
-      if (row.length > b.columns.length) throw new HttpError(400, `rows[${i}] มี ${row.length} ช่อง แต่ columns มี ${b.columns.length}`);
-      return Object.fromEntries(b.columns.map((c, j) => [c, row[j] ?? null]));
-    });
-  }
+  expandCompactRows(b);
+  const side = sideParam(b.side);
   const resolveBrand = brandResolver();
   const brand = resolveBrand(b.brand);
   if (!brand) throw new HttpError(400, `ไม่รู้จักแบรนด์ "${b.brand ?? ''}" — ใช้รหัสแบรนด์ เช่น SF, TD หรือ alias ที่ตั้งไว้`);
@@ -346,10 +380,12 @@ export function importAuditResults(body, { actor }) {
     }
   });
 
-  const scope = mode === 'replace' ? [brand, b.date, shift].filter(Boolean).join('|') : false;
+  // หน้าบ้าน keeps the original 'BRAND|DATE[|SHIFT]' key so existing replace scopes stay valid.
+  const scope = mode === 'replace' ? [side === 'back' ? 'back' : null, brand, b.date, shift].filter(Boolean).join('|') : false;
   const res = importTransactionsTable(rowsToTable(b.rows), {
     name: String(b.sourceName || `API ${brand} ${b.date}${shift ? ` ${shift}` : ''}`).slice(0, 200),
     source: 'api',
+    side,
     defaultBrand: brand,
     date: b.date,
     shift,
@@ -391,6 +427,175 @@ export function importRulesApi(body, { actor }) {
   return summarize([out], b.dryRun === true, 'rules');
 }
 
+// ---------------------------------------------------------------- ทะเบียนบัญชี (daily roster)
+
+const ROSTER_ALIASES = {
+  brand: ['แบรนด์', 'brand'],
+  nickname: ['ชื่อเล่น', 'nickname'],
+  full_name: ['ชื่อนามสกุล', 'ชื่อสกุล', 'fullname', 'พนักงาน', 'ชื่อ', 'name'],
+  account_code: ['รหัสบัญชี', 'accountcode'],
+  wallet: ['wallet4ตัวท้าย', 'wallet', 'บัญชีtruemoney', 'เลขบัญชี'],
+  statement: ['statementที่ส่ง', 'statement'],
+  check_status: ['สถานะตรวจ', 'checkstatus', 'สถานะ'],
+  note: ['หมายเหตุ', 'note'],
+};
+export const ROSTER_FIELDS = Object.keys(ROSTER_ALIASES);
+const ROSTER_INDEX = Object.entries(ROSTER_ALIASES).flatMap(([field, aliases]) =>
+  aliases.map((a) => ({ field, alias: normHeader(a) })),
+);
+
+/** Header text (Thai sheet header or field name) -> roster field, exact match first, then longest prefix. */
+function rosterFieldOf(header) {
+  const h = normHeader(header);
+  if (!h) return null;
+  const exact = ROSTER_INDEX.find((a) => a.alias === h);
+  if (exact) return exact.field;
+  const prefix = ROSTER_INDEX.filter((a) => h.startsWith(a.alias)).sort((x, y) => y.alias.length - x.alias.length)[0];
+  return prefix?.field ?? null;
+}
+
+/** Objects keyed by any header spelling -> validated roster rows. */
+function normalizeRosterObjects(objects, resolveBrand) {
+  const rows = [];
+  const errors = [];
+  objects.forEach((obj, i) => {
+    const r = {};
+    for (const [k, v] of Object.entries(obj || {})) {
+      const f = rosterFieldOf(k);
+      if (f && (r[f] == null || r[f] === '')) r[f] = v;
+    }
+    const filled = ROSTER_FIELDS.some((f) => cleanText(r[f]));
+    if (!filled) return;
+    const brand = resolveBrand(r.brand);
+    if (!brand) {
+      errors.push(`แถว ${i + 1}: แบรนด์ "${cleanText(r.brand) ?? ''}" ไม่อยู่ในรายการ`);
+      return;
+    }
+    rows.push({
+      brand,
+      nickname: cleanText(r.nickname),
+      full_name: cleanText(r.full_name),
+      account_code: cleanText(r.account_code),
+      wallet: normalizeWallet(r.wallet),
+      statement: cleanText(r.statement),
+      check_status: cleanText(r.check_status),
+      note: cleanText(r.note),
+    });
+  });
+  return { rows, errors };
+}
+
+const rosterKey = (r) => `${r.brand}|${(r.account_code || r.nickname || r.full_name || '').toLowerCase()}`;
+const ROSTER_CHANGE = ['nickname', 'full_name', 'account_code', 'wallet', 'statement', 'check_status', 'note', 'shift'];
+
+/**
+ * Save one day's roster from an import source ('sheet' | 'api').
+ * Manual rows are never touched: an incoming row whose brand + account matches a manual row is skipped.
+ * mode 'replace' also removes this source's rows for the day that are not in the payload.
+ */
+function saveRoster(rows, { date, shift, side, source, mode, dryRun, actor }) {
+  const out = { inserted: 0, updated: 0, unchanged: 0, removed: 0, keptManual: 0 };
+  db.transaction(() => {
+    const existing = db
+      .prepare('SELECT * FROM roster WHERE roster_date = ? AND side = ?')
+      .all(date, side);
+    const manual = new Set(existing.filter((r) => r.source === 'manual').map(rosterKey));
+    const mine = new Map(existing.filter((r) => r.source === source).map((r) => [rosterKey(r), r]));
+    const seen = new Set();
+    const ins = db.prepare(`
+      INSERT INTO roster (roster_date, shift, side, brand, nickname, full_name, account_code, wallet, statement, check_status, note, source, updated_by)
+      VALUES (@roster_date, @shift, @side, @brand, @nickname, @full_name, @account_code, @wallet, @statement, @check_status, @note, @source, @updated_by)`);
+    const upd = db.prepare(`
+      UPDATE roster SET shift = @shift, nickname = @nickname, full_name = @full_name, account_code = @account_code, wallet = @wallet,
+        statement = @statement, check_status = @check_status, note = @note, updated_by = @updated_by,
+        updated_at = datetime('now','localtime') WHERE id = @id`);
+    for (const r of rows) {
+      const key = rosterKey(r);
+      if (manual.has(key)) {
+        out.keptManual++;
+        continue;
+      }
+      seen.add(key);
+      const row = { ...r, roster_date: date, shift: shift ?? null, side, source, updated_by: actor };
+      const prev = mine.get(key);
+      if (!prev) {
+        if (!dryRun) ins.run(row);
+        out.inserted++;
+      } else if (ROSTER_CHANGE.some((f) => (prev[f] ?? null) !== (row[f] ?? null))) {
+        if (!dryRun) upd.run({ ...row, id: prev.id });
+        out.updated++;
+      } else out.unchanged++;
+    }
+    if (mode === 'replace') {
+      const del = db.prepare('DELETE FROM roster WHERE id = ?');
+      for (const [key, r] of mine) {
+        if (seen.has(key)) continue;
+        if (!dryRun) del.run(r.id);
+        out.removed++;
+      }
+    }
+  })();
+  return out;
+}
+
+const TIME_RANGE = /(\d{1,2}[:.]\d{2})\s*[–—-]\s*(\d{1,2}[:.]\d{2})/;
+
+/** Sheet tab "Roster DD-MM": title row "รายชื่อพนักงานเข้ากะ 26/11/2026 (07:00–19:00) แยกตามแบรนด์" + header + rows. */
+function importRosterSheet(table, { name, dryRun, actor }) {
+  const out = emptySheetResult(name, 'roster');
+  const hIdx = table.slice(0, 15).findIndex((r) => {
+    const fields = (r || []).map(rosterFieldOf).filter(Boolean);
+    return fields.includes('brand') && new Set(fields).size >= 3;
+  });
+  if (hIdx < 0) {
+    out.kind = 'skipped';
+    out.errors.push('ไม่พบหัวตารางของทะเบียนบัญชี (ต้องมี "แบรนด์" และคอลัมน์อื่นอย่างน้อย 2 คอลัมน์)');
+    return out;
+  }
+  const titleRows = table.slice(0, hIdx);
+  const titleText = titleRows.flat().map((c) => String(c ?? '')).join(' ');
+  const info = parseTitle(titleRows);
+  let date = info.date;
+  if (!date) {
+    const m = name.match(/(\d{1,2})-(\d{1,2})\s*$/);
+    if (m) date = `${new Date().getFullYear()}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  }
+  if (!date) {
+    out.errors.push('ไม่พบวันที่ของทะเบียนบัญชี (ใส่วันที่แบบ 26/11/2026 ในแถวหัวเรื่อง หรือชื่อแท็บ "Roster 26-11")');
+    return out;
+  }
+  const tr = titleText.match(TIME_RANGE);
+  const shift = info.shift || (tr ? `${tr[1].replace('.', ':')}–${tr[2].replace('.', ':')}` : null);
+  const header = table[hIdx];
+  const objects = table.slice(hIdx + 1).map((r) => Object.fromEntries(header.map((h, i) => [h, r?.[i] ?? ''])));
+  const { rows, errors } = normalizeRosterObjects(objects, brandResolver());
+  Object.assign(out, { date, shift, title: info.title || null, rows: rows.length, errors });
+  const res = saveRoster(rows, { date, shift, side: 'front', source: 'sheet', mode: 'replace', dryRun, actor });
+  if (dryRun) out.sample = rows.slice(0, SAMPLE_SIZE);
+  else Object.assign(out, { inserted: res.inserted, updated: res.updated, unchanged: res.unchanged, removed: res.removed });
+  if (res.keptManual) out.warnings.push(`${res.keptManual} แถวไม่ถูกเขียนทับ เพราะมีการแก้ไขในระบบแล้ว`);
+  return out;
+}
+
+/** PUT /api/audit/roster — Cowork sends the day's staff/accounts (replaces the sheet tab "Roster DD-MM"). */
+export function importRosterApi(body, { actor }) {
+  const b = { ...(body || {}) };
+  expandCompactRows(b);
+  if (!isDate(b.date)) throw new HttpError(400, 'date ต้องเป็นรูปแบบ YYYY-MM-DD');
+  const side = sideParam(b.side);
+  const mode = b.mode ?? 'replace';
+  if (!['upsert', 'replace'].includes(mode)) throw new HttpError(400, 'mode ต้องเป็น "upsert" หรือ "replace"');
+  if (!Array.isArray(b.rows) || !b.rows.length) throw new HttpError(400, 'rows ต้องเป็น array ที่มีอย่างน้อย 1 แถว');
+  if (b.rows.length > 2000) throw new HttpError(400, 'ส่งได้ไม่เกิน 2000 แถวต่อครั้ง');
+  const shift = b.shift ? String(b.shift).trim().slice(0, 50) : null;
+  const { rows, errors } = normalizeRosterObjects(b.rows, brandResolver());
+  const dryRun = b.dryRun === true;
+  // Never let a half-readable payload remove rows that are already stored.
+  const res = saveRoster(rows, { date: b.date, shift, side, source: 'api', mode: errors.length ? 'upsert' : mode, dryRun, actor });
+  if (!dryRun) logActivity(actor, 'roster.import', { date: b.date, side, mode, rows: rows.length, ...res });
+  return { dryRun, date: b.date, side, rows: rows.length, ...res, errors };
+}
+
 function sheetToTable(ws) {
   return XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '', blankrows: false });
 }
@@ -427,7 +632,10 @@ export function importWorkbook(buffer, { filename = 'upload', source = 'xlsx', d
     const table = sheetToTable(wb.Sheets[name]);
     const tab = name.match(BRAND_TAB);
     const n = normHeader(name);
-    if (n.startsWith('mastermapping') || n.includes('mapping')) {
+    // "Roster 26-11" also looks like a brand-day tab, so it must be checked first.
+    if (n.startsWith('roster')) {
+      sheets.push(importRosterSheet(table, { name, dryRun, actor }));
+    } else if (n.startsWith('mastermapping') || n.includes('mapping')) {
       sheets.push(importAccounts(table, { name, dryRun }));
     } else if (n.startsWith('rulesetting') || n === 'rules') {
       sheets.push(importRules(table, { name, dryRun }));

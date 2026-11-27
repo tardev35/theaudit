@@ -122,7 +122,40 @@ CREATE TABLE IF NOT EXISTS activity_log (
   action TEXT NOT NULL,
   detail TEXT
 );
+
+-- ทะเบียนบัญชี: staff + TrueWallet accounts in use per day (sheet tab "Roster DD-MM", Audit API, or manual CRUD)
+CREATE TABLE IF NOT EXISTS roster (
+  id           INTEGER PRIMARY KEY,
+  roster_date  TEXT NOT NULL,                -- YYYY-MM-DD
+  shift        TEXT,                         -- '07:00–19:00' | 'กะเช้า'
+  side         TEXT NOT NULL DEFAULT 'front',
+  brand        TEXT NOT NULL,                -- canonical brand code
+  nickname     TEXT,
+  full_name    TEXT,
+  account_code TEXT,
+  wallet       TEXT,
+  statement    TEXT,                         -- what statement was sent, e.g. 'คลิป ส่ง 18:40'
+  check_status TEXT,                         -- e.g. 'ตรวจแล้ว (PEDPRO+คลิป)'
+  note         TEXT,
+  source       TEXT NOT NULL DEFAULT 'manual', -- manual | sheet | api — imports only replace their own source
+  updated_by   TEXT,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  updated_at   TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_roster_date ON roster(roster_date, side, brand);
 `);
+
+// Additive migrations for databases created before a column existed.
+function addColumn(table, column, ddl) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (!cols.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+}
+addColumn('transactions', 'side', "TEXT NOT NULL DEFAULT 'front'"); // TrueWallet หน้าบ้าน | หลังบ้าน
+addColumn('accounts', 'nickname', 'TEXT');
+addColumn('accounts', 'side', "TEXT NOT NULL DEFAULT 'front'");
+db.exec('CREATE INDEX IF NOT EXISTS ix_txn_side_date ON transactions(side, txn_date)');
+
+export const SIDES = ['front', 'back'];
 
 // Seed the brand list once; never overwrite edits made in Settings.
 const insertBrand = db.prepare(

@@ -44,7 +44,8 @@ function SummaryTiles({ s }) {
   )
 }
 
-export default function AuditPage({ department }) {
+/** `side` ('front' | 'back') is sent with every list / summary / export request; omit = both sides. */
+export default function AuditPage({ department, side }) {
   const isWithdraw = department === 'withdraw'
   const dept = DEPT_META[department]
   const { brand, from, to, setFilters, globalSearch } = useFilters()
@@ -60,7 +61,7 @@ export default function AuditPage({ department }) {
   const [sort, setSort] = useState({ key: 'txn_at', dir: 'asc' })
   const [open, setOpen] = useState(null)
 
-  const base = { department, brand, from, to, account, channel, type: isWithdraw ? type : '', q }
+  const base = { department, side, brand, from, to, account, channel, type: isWithdraw ? type : '', q }
   const filterKey = JSON.stringify({ ...base, result, pageSize, sort })
   const [pageState, setPageState] = useState({ key: filterKey, page: 1 })
   const page = pageState.key === filterKey ? pageState.page : 1
@@ -109,7 +110,7 @@ export default function AuditPage({ department }) {
   const empty = noDataAtAll ? (
     <EmptyState
       icon={Upload}
-      title={`ไม่มีข้อมูล${dept.th}${brand ? ` แบรนด์ ${brand}` : ''} ในช่วง ${fmtRange(from, to)}`}
+      title={`ไม่มีรายการ${dept.short}${side === 'front' ? ' (TrueWallet หน้าบ้าน)' : side === 'back' ? ' (TrueWallet หลังบ้าน)' : ''}${brand ? ` แบรนด์ ${brand}` : ''} ในช่วง ${fmtRange(from, to)}`}
       description={latestDate ? `ข้อมูลล่าสุดในระบบคือวันที่ ${fmtDate(latestDate)} — เลือกวันดังกล่าวหรือนำเข้าข้อมูลรอบใหม่` : 'ยังไม่มีข้อมูลในระบบ — เริ่มจากการนำเข้าข้อมูล'}
       action={
         <>
@@ -119,7 +120,7 @@ export default function AuditPage({ department }) {
             </Button>
           )}
           {can.write && (
-            <Link to={{ pathname: '/import', search: globalSearch }} className="inline-flex h-9 items-center gap-2 rounded-xl border border-line bg-surface-2 px-3.5 text-sm font-medium text-fg hover:bg-surface-3">
+            <Link to={{ pathname: '/truewallet/front/import', search: globalSearch }} className="inline-flex h-9 items-center gap-2 rounded-xl border border-line bg-surface-2 px-3.5 text-sm font-medium text-fg hover:bg-surface-3">
               <Upload className="size-4" aria-hidden /> นำเข้าข้อมูล
             </Link>
           )}

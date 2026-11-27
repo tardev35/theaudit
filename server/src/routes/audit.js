@@ -5,7 +5,7 @@ import { Router } from 'express';
 import { db, brandResolver } from '../db.js';
 import { requireRole } from '../auth.js';
 import { HttpError, listParam, intParam } from '../http.js';
-import { importAuditResults, importAccountsApi, importRulesApi } from '../importer.js';
+import { importAuditResults, importAccountsApi, importRulesApi, importRosterApi } from '../importer.js';
 import { TXN_SELECT, decorate } from './transactions.js';
 
 export const auditRouter = Router();
@@ -32,6 +32,25 @@ auditRouter.get('/results', requireRole('viewer'), (req, res) => {
     .all(params)
     .map(decorate);
   res.json({ brand, date: req.query.date, total: rows.length, rows });
+});
+
+/** ทะเบียนบัญชีประจำวัน (replaces the sheet tab "Roster DD-MM"). */
+auditRouter.put('/roster', requireRole('auditor'), (req, res) => {
+  res.json(importRosterApi(req.body, { actor: req.user.username }));
+});
+
+auditRouter.get('/roster', requireRole('viewer'), (req, res) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || ''))) throw new HttpError(400, 'date ต้องเป็นรูปแบบ YYYY-MM-DD');
+  const side = req.query.side || 'front';
+  if (!['front', 'back'].includes(side)) throw new HttpError(400, 'side ต้องเป็น front หรือ back');
+  const rows = db
+    .prepare(
+      `SELECT r.*, a.status AS mapping_status, a.brand AS mapping_brand
+       FROM roster r LEFT JOIN accounts a ON a.account_code = r.account_code
+       WHERE r.roster_date = ? AND r.side = ? ORDER BY r.brand, r.id`,
+    )
+    .all(req.query.date, side);
+  res.json({ date: req.query.date, rows });
 });
 
 auditRouter.put('/accounts', requireRole('auditor'), (req, res) => {

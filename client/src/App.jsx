@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
-import { FolderArchive, Layers, Megaphone, RefreshCw, ServerCrash } from 'lucide-react'
+import { FolderArchive, Headset, Layers, Megaphone, RefreshCw, ServerCrash } from 'lucide-react'
 import AppShell from './components/layout/AppShell'
 import { Button, LoadingBlock } from './components/ui/ui'
 import { AuthProvider, useAuth } from './lib/auth'
@@ -18,6 +18,9 @@ const HistoryPage = lazy(() => import('./pages/History'))
 const Reports = lazy(() => import('./pages/Reports'))
 const Users = lazy(() => import('./pages/Users'))
 const SettingsPage = lazy(() => import('./pages/Settings'))
+const TrueWalletHome = lazy(() => import('./pages/truewallet/TrueWalletHome'))
+const FrontLayout = lazy(() => import('./pages/truewallet/FrontLayout'))
+const RegisterPage = lazy(() => import('./pages/truewallet/Register'))
 
 function FullScreen({ children }) {
   return <div className="flex min-h-dvh items-center justify-center bg-page p-6">{children}</div>
@@ -56,6 +59,12 @@ function RequireAuth({ children }) {
   return children
 }
 
+/** Redirect that keeps the query string (brand / from / to) of old bookmarks. */
+function RedirectKeep({ to }) {
+  const { search, hash } = useLocation()
+  return <Navigate to={{ pathname: to, search, hash }} replace />
+}
+
 function RequireRole({ role, children }) {
   const { can } = useAuth()
   const ok = role === 'admin' ? can.admin : can.write
@@ -80,8 +89,40 @@ export default function App() {
                   }
                 >
                   <Route index element={<Dashboard />} />
-                  <Route path="deposit" element={<AuditPage key="deposit" department="deposit" />} />
-                  <Route path="withdraw" element={<AuditPage key="withdraw" department="withdraw" />} />
+                  <Route path="truewallet">
+                    <Route index element={<TrueWalletHome />} />
+                    <Route path="front" element={<FrontLayout />}>
+                      <Route index element={<RedirectKeep to="/truewallet/front/deposit" />} />
+                      <Route path="deposit" element={<AuditPage key="deposit" department="deposit" side="front" />} />
+                      <Route path="withdraw" element={<AuditPage key="withdraw" department="withdraw" side="front" />} />
+                      <Route path="register/:view?" element={<RegisterPage />} />
+                      <Route
+                        path="import"
+                        element={
+                          <RequireRole role="write">
+                            <ImportPage />
+                          </RequireRole>
+                        }
+                      />
+                    </Route>
+                    <Route
+                      path="back"
+                      element={
+                        <ComingSoon
+                          icon={Headset}
+                          badge="ยังไม่เริ่มตรวจ"
+                          title="บัญชี TrueWallet หลังบ้าน (Back office)"
+                          plan="บัญชี TrueWallet ของแอดมินที่ตอบแชทลูกค้า — ยังไม่ได้นำเข้าระบบตรวจสอบ เมื่อเริ่มตรวจ ผลตรวจจะแยกจากฝั่งหน้าบ้าน และใช้ทะเบียนบัญชี / Master Mapping ชุดเดียวกัน"
+                          backTo="/truewallet"
+                          backLabel="กลับไปฝ่าย TrueWallet"
+                        />
+                      }
+                    />
+                  </Route>
+                  {/* Old bookmarks (before ฝ่ายฝาก / ฝ่ายถอน were merged into ฝ่าย TrueWallet) */}
+                  <Route path="deposit" element={<RedirectKeep to="/truewallet/front/deposit" />} />
+                  <Route path="withdraw" element={<RedirectKeep to="/truewallet/front/withdraw" />} />
+                  <Route path="import" element={<RedirectKeep to="/truewallet/front/import" />} />
                   <Route
                     path="marketing"
                     element={
@@ -116,14 +157,6 @@ export default function App() {
                     }
                   />
                   <Route path="exceptions" element={<Exceptions />} />
-                  <Route
-                    path="import"
-                    element={
-                      <RequireRole role="write">
-                        <ImportPage />
-                      </RequireRole>
-                    }
-                  />
                   <Route path="history" element={<HistoryPage />} />
                   <Route path="reports" element={<Reports />} />
                   <Route

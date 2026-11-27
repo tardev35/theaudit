@@ -148,6 +148,28 @@
 
   --shadow-card: var(--shadow-card);
   --shadow-pop: var(--shadow-pop);
+
+  /* Report card tokens — only defined inside .report-card (see below). */
+  --color-rc-bg: var(--rc-bg);
+  --color-rc-band: var(--rc-band);
+  --color-rc-band-ink: var(--rc-band-ink);
+  --color-rc-band-sub: var(--rc-band-sub);
+  --color-rc-head: var(--rc-head);
+  --color-rc-head-ink: var(--rc-head-ink);
+  --color-rc-row: var(--rc-row);
+  --color-rc-line: var(--rc-line);
+  --color-rc-ink: var(--rc-ink);
+  --color-rc-muted: var(--rc-muted);
+  --color-rc-brand: var(--rc-brand);
+  --color-rc-note: var(--rc-note);
+  --color-rc-pass: var(--rc-pass);
+  --color-rc-pass-ink: var(--rc-pass-ink);
+  --color-rc-review: var(--rc-review);
+  --color-rc-review-ink: var(--rc-review-ink);
+  --color-rc-violation: var(--rc-violation);
+  --color-rc-violation-ink: var(--rc-violation-ink);
+  --color-rc-none: var(--rc-none);
+  --color-rc-none-ink: var(--rc-none-ink);
 }
 
 @layer base {
@@ -193,6 +215,44 @@
 }
 
 @layer components {
+  /* ------------------------------------------------------------------
+     Shareable report card (ทะเบียนบัญชี › สรุปประจำวัน). It is exported as
+     a PNG and pasted into chats, so it has its own fixed palette that is
+     identical in light and dark theme (deliberately not under .dark).
+     Status hues are the fixed MATCH / REVIEW / VIOLATION colors; pill text
+     colors are picked for contrast on each hue.
+     ------------------------------------------------------------------ */
+  .report-card {
+    --rc-bg: #f4f6fb;
+    --rc-band: #1f2b4d;
+    --rc-band-ink: #ffffff;
+    --rc-band-sub: #c7d0e6;
+    --rc-head: #2f4a7c;
+    --rc-head-ink: #ffffff;
+    --rc-row: #ffffff;
+    --rc-line: #e1e6f0;
+    --rc-ink: #1c2440;
+    --rc-muted: #5a6480;
+    --rc-brand: #1f2b4d;
+    --rc-note: #e6ebf5;
+    --rc-pass: #0aac23;
+    --rc-pass-ink: #05300c;
+    --rc-review: #fbb315;
+    --rc-review-ink: #3b2900;
+    --rc-violation: #dc3c3d;
+    --rc-violation-ink: #ffffff;
+    --rc-none: #6b7280;
+    --rc-none-ink: #ffffff;
+    background-color: var(--rc-bg);
+    color: var(--rc-ink);
+    color-scheme: light;
+  }
+  .report-card *,
+  .report-card ::before,
+  .report-card ::after {
+    border-color: var(--rc-line);
+  }
+
   /* Gradient KPI tile, tinted from the tile's status color (--kpi). */
   .kpi-tile {
     background-image: linear-gradient(

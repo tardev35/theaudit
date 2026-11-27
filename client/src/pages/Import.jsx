@@ -350,6 +350,9 @@ function RulesNote() {
         <li>
           แท็บ <code>Master Mapping</code> = รายชื่อบัญชี · แท็บ <code>Rule Setting</code> = กฎการตรวจ
         </li>
+        <li>
+          แท็บ <b className="text-fg">Roster วว-ดด</b> (เช่น <code>Roster 26-11</code>) = ทะเบียนบัญชี / รายชื่อพนักงานเข้ากะของวันนั้น — แทนที่แถวที่มาจากชีทเดิม แต่ไม่ทับแถวที่แก้ในระบบ
+        </li>
         <li>แท็บอื่น เช่น Dashboard จะถูกข้าม</li>
       </ul>
     </Card>

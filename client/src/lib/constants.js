@@ -30,8 +30,8 @@ export const CASE_META = {
 
 export const DEPARTMENTS = ['deposit', 'withdraw', 'marketing', 'other']
 export const DEPT_META = {
-  deposit: { key: 'deposit', th: 'ฝ่ายฝาก', short: 'ฝาก', en: 'Deposit', icon: ArrowDownToLine, path: '/deposit' },
-  withdraw: { key: 'withdraw', th: 'ฝ่ายถอน', short: 'ถอน', en: 'Withdrawal', icon: ArrowUpFromLine, path: '/withdraw' },
+  deposit: { key: 'deposit', th: 'ฝ่ายฝาก', short: 'ฝาก', en: 'Deposit', icon: ArrowDownToLine, path: '/truewallet/front/deposit' },
+  withdraw: { key: 'withdraw', th: 'ฝ่ายถอน', short: 'ถอน', en: 'Withdrawal', icon: ArrowUpFromLine, path: '/truewallet/front/withdraw' },
   marketing: { key: 'marketing', th: 'ฝ่ายการตลาด', short: 'การตลาด', en: 'Marketing', icon: Megaphone, path: '/marketing' },
   other: { key: 'other', th: 'ฝ่ายอื่นๆ', short: 'อื่นๆ', en: 'Other', icon: Layers, path: '/other' },
 }

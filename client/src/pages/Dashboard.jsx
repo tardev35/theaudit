@@ -10,6 +10,7 @@ import {
   CircleCheck,
   Database,
   FileWarning,
+  Headset,
   Landmark,
   Minus,
   OctagonX,
@@ -112,7 +113,7 @@ function KpiRow({ totals, prev, range }) {
 }
 
 /* ---------------------------------------------------------- departments */
-function DeptCard({ d, search }) {
+function DeptCard({ d, search, title, subtitle }) {
   const meta = DEPT_META[d.key]
   const Icon = meta.icon
   const exc = (d.review || 0) + (d.violation || 0)
@@ -126,8 +127,8 @@ function DeptCard({ d, search }) {
           <Icon className="size-5" aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="truncate font-semibold text-fg">{meta.th}</p>
-          <p className="truncate text-xs text-muted">({meta.en} Audit)</p>
+          <p className="truncate font-semibold text-fg">{title || meta.th}</p>
+          <p className="truncate text-xs text-muted">({subtitle || `${meta.en} Audit`})</p>
         </div>
         <span className="rounded-md border border-good/30 bg-good-soft px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-good-ink">ใช้งานอยู่</span>
       </div>
@@ -153,12 +154,12 @@ function DeptCard({ d, search }) {
   )
 }
 
-function FutureDeptCard({ d, badge, text, search }) {
-  const meta = DEPT_META[d.key]
-  const Icon = meta.icon
+function FutureDeptCard({ d, badge, text, search, to, icon, title, subtitle }) {
+  const meta = DEPT_META[d.key] || {}
+  const Icon = icon || meta.icon
   return (
     <Link
-      to={{ pathname: meta.path, search }}
+      to={{ pathname: to || meta.path, search }}
       className="group flex flex-col rounded-2xl border border-dashed border-line-strong bg-transparent p-4 transition hover:border-accent/50 hover:bg-surface-2"
     >
       <div className="flex items-start gap-3">
@@ -166,8 +167,8 @@ function FutureDeptCard({ d, badge, text, search }) {
           <Icon className="size-5" aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="truncate font-semibold text-fg/80">{meta.th}</p>
-          <p className="truncate text-xs text-muted">({meta.en} {d.key === 'other' ? 'Departments' : 'Audit'})</p>
+          <p className="truncate font-semibold text-fg/80">{title || meta.th}</p>
+          <p className="truncate text-xs text-muted">({subtitle || `${meta.en} ${d.key === 'other' ? 'Departments' : 'Audit'}`})</p>
         </div>
         <span className="rounded-md bg-surface-3 px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-muted">{badge}</span>
       </div>
@@ -180,17 +181,29 @@ function FutureDeptCard({ d, badge, text, search }) {
   )
 }
 
-function Departments({ departments, search }) {
+/** `front` = departments of /stats/overview?side=front (TrueWallet หน้าบ้าน); falls back to all sides while loading. */
+function Departments({ departments, front, search }) {
   const by = Object.fromEntries((departments || []).map((d) => [d.key, d]))
+  const byFront = front ? Object.fromEntries(front.map((d) => [d.key, d])) : by
   const get = (k) => by[k] || { key: k, total: 0, match: 0, review: 0, violation: 0 }
+  const getFront = (k) => byFront[k] || { key: k, total: 0, match: 0, review: 0, violation: 0 }
   return (
     <Card>
       <CardHeader icon={Building2} title="สถานะการตรวจสอบตามฝ่าย" subtitle="Audit status by department" actions={<StatusLegend compact />} />
       <div className="grid gap-3 px-5 pb-5 md:grid-cols-2 2xl:grid-cols-4">
-        <DeptCard d={get('deposit')} search={search} />
-        <DeptCard d={get('withdraw')} search={search} />
+        <DeptCard d={getFront('deposit')} search={search} title="TrueWallet หน้าบ้าน · ฝาก" subtitle="Front office · Deposit Audit" />
+        <DeptCard d={getFront('withdraw')} search={search} title="TrueWallet หน้าบ้าน · ถอน" subtitle="Front office · Withdrawal Audit" />
+        <FutureDeptCard
+          d={{ key: 'back', total: 0 }}
+          to="/truewallet/back"
+          icon={Headset}
+          title="TrueWallet หลังบ้าน"
+          subtitle="Back office · chat admins"
+          badge="ยังไม่เริ่มตรวจ"
+          text="บัญชีของแอดมินตอบแชทลูกค้า — ยังไม่เริ่มตรวจ"
+          search={search}
+        />
         <FutureDeptCard d={get('marketing')} badge="โมดูลใหม่" text="ตรวจค่าโฆษณา โบนัส และโปรโมชัน เทียบหลักฐานการจ่ายจริง" search={search} />
-        <FutureDeptCard d={get('other')} badge="แผนระยะถัดไป" text="รองรับการเพิ่มฝ่าย เช่น ค่าดำเนินงาน / จัดซื้อ / IT" search={search} />
       </div>
     </Card>
   )
@@ -483,6 +496,8 @@ export default function Dashboard() {
   const { brand, from, to, setFilters, globalSearch } = useFilters()
   const { brands: allBrands, latestDate, can } = useAuth()
   const { data, error, initial, refreshing, reload, mutate } = useApi(`/stats/overview${qs({ brand, from, to })}`)
+  // TrueWallet หน้าบ้าน cards count front-side rows only (overview.departments covers both sides).
+  const front = useApi(`/stats/overview${qs({ side: 'front', brand, from, to })}`)
   const [open, setOpen] = useState(null)
 
   if (initial) return <LoadingBlock />
@@ -520,7 +535,7 @@ export default function Dashboard() {
                       </Button>
                     )}
                     {can.write && (
-                      <Link to={{ pathname: '/import', search: globalSearch }} className="inline-flex h-9 items-center gap-2 rounded-xl border border-line bg-surface-2 px-3.5 text-sm font-medium text-fg hover:bg-surface-3">
+                      <Link to={{ pathname: '/truewallet/front/import', search: globalSearch }} className="inline-flex h-9 items-center gap-2 rounded-xl border border-line bg-surface-2 px-3.5 text-sm font-medium text-fg hover:bg-surface-3">
                         <Upload className="size-4" aria-hidden /> นำเข้าข้อมูล
                       </Link>
                     )}
@@ -530,7 +545,7 @@ export default function Dashboard() {
             </Card>
           ) : (
             <>
-              <Departments departments={data.departments} search={globalSearch} />
+              <Departments departments={data.departments} front={front.data?.departments} search={globalSearch} />
               <div className="grid gap-5 xl:grid-cols-12">
                 <TrendCard trend={data.trend} />
                 <AmountsCard totals={totals} />

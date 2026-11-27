@@ -3,7 +3,7 @@ import { ArrowLeft, Sparkles } from 'lucide-react'
 import { Card } from '../components/ui/ui'
 import { useFilters } from '../lib/filters'
 
-export default function ComingSoon({ icon: Icon = Sparkles, title, plan, badge = 'เร็วๆ นี้' }) {
+export default function ComingSoon({ icon: Icon = Sparkles, title, plan, badge = 'เร็วๆ นี้', backTo = '/', backLabel = 'กลับหน้าหลัก' }) {
   const { globalSearch } = useFilters()
   return (
     <Card className="relative overflow-hidden">
@@ -16,10 +16,10 @@ export default function ComingSoon({ icon: Icon = Sparkles, title, plan, badge =
         <h2 className="text-xl font-bold text-fg">{title}</h2>
         <p className="mt-2 max-w-lg text-sm text-muted">{plan}</p>
         <Link
-          to={{ pathname: '/', search: globalSearch }}
+          to={{ pathname: backTo, search: globalSearch }}
           className="mt-6 inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface-2 px-3.5 py-2 text-sm font-medium text-fg hover:bg-surface-3"
         >
-          <ArrowLeft className="size-4" aria-hidden /> กลับหน้าหลัก
+          <ArrowLeft className="size-4" aria-hidden /> {backLabel}
         </Link>
       </div>
     </Card>

@@ -11,6 +11,7 @@ import { statsRouter, reportsRouter } from './routes/stats.js';
 import { transactionsRouter } from './routes/transactions.js';
 import { importsRouter } from './routes/imports.js';
 import { auditRouter } from './routes/audit.js';
+import { rosterRouter } from './routes/roster.js';
 import { importGoogleSheet, migrateRowKeys } from './importer.js';
 
 migrateRowKeys();
@@ -42,6 +43,7 @@ app.use('/api/users', usersRouter);
 app.use('/api/stats', requireRole('viewer'), statsRouter);
 app.use('/api/reports', requireRole('viewer'), reportsRouter);
 app.use('/api/transactions', requireRole('viewer'), transactionsRouter);
+app.use('/api/roster', rosterRouter);
 app.use('/api', requireRole('viewer'), metaRouter);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'ไม่พบ API' }));
 

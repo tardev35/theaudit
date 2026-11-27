@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Building2, Check, CircleCheck, KeyRound, Landmark, Pencil, RefreshCw, Save, ScrollText, Search, TriangleAlert, X } from 'lucide-react'
-import { AccountStatusBadge, BrandTag, ResultBadge } from '../components/ui/badges'
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { ArrowRight, Building2, Check, CircleCheck, KeyRound, Landmark, Pencil, RefreshCw, Save, ScrollText, TriangleAlert, X } from 'lucide-react'
+import { BrandTag, ResultBadge } from '../components/ui/badges'
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, Input, LoadingBlock, Select, Stale, Switch, Tabs, cx, inputCls } from '../components/ui/ui'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
@@ -296,93 +297,6 @@ function BrandsTab() {
   )
 }
 
-/* -------------------------------------------------------------- accounts */
-function AccountsTab() {
-  const { brand: globalBrand } = useFilters()
-  const { brands } = useAuth()
-  const { data, error, initial, reload } = useApi('/accounts')
-  const [q, setQ] = useState('')
-  const [brand, setBrand] = useState(globalBrand || '')
-  const [status, setStatus] = useState('')
-
-  const rows = useMemo(() => {
-    const needle = q.trim().toLowerCase()
-    return (data?.rows || []).filter(
-      (a) =>
-        (!brand || a.brand === brand) &&
-        (!status || (status === '__none__' ? !a.status : a.status === status)) &&
-        (!needle || [a.account_code, a.wallet, a.owner, a.note].some((v) => String(v || '').toLowerCase().includes(needle))),
-    )
-  }, [data, q, brand, status])
-
-  if (initial) return <LoadingBlock />
-  return (
-    <div className="p-5">
-      <ErrorBanner error={error} onRetry={reload} className="mb-3" />
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[220px] flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-subtle" aria-hidden />
-          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหารหัสบัญชี เจ้าของ หมายเหตุ…" className={cx(inputCls, 'w-full pl-9')} aria-label="ค้นหาบัญชี" />
-        </div>
-        <Select value={brand} onChange={(e) => setBrand(e.target.value)} className="w-auto min-w-[130px]" aria-label="กรองแบรนด์">
-          <option value="">ทุกแบรนด์</option>
-          {brands.map((b) => (
-            <option key={b.code} value={b.code}>
-              {b.code}
-            </option>
-          ))}
-        </Select>
-        <Select value={status} onChange={(e) => setStatus(e.target.value)} className="w-auto min-w-[130px]" aria-label="กรองสถานะ">
-          <option value="">ทุกสถานะ</option>
-          <option value="หลัก">หลัก</option>
-          <option value="สำรอง">สำรอง</option>
-          <option value="ห้ามใช้">ห้ามใช้</option>
-        </Select>
-        <span className="text-xs text-muted">
-          {fmtInt(rows.length)} / {fmtInt(data?.rows?.length ?? 0)} บัญชี · อ่านอย่างเดียว (แก้ไขที่แท็บ Master Mapping ในชีตแล้วนำเข้าใหม่)
-        </span>
-      </div>
-      <div className="overflow-auto rounded-xl border border-line" style={{ maxHeight: 'calc(100dvh - 340px)' }}>
-        <table className="w-full min-w-[900px] border-separate border-spacing-0 text-[13px]">
-          <thead>
-            <tr>
-              <th className={TH}>รหัสบัญชี</th>
-              <th className={TH}>แบรนด์</th>
-              <th className={TH}>บัญชี / Wallet</th>
-              <th className={TH}>เจ้าของบัญชี</th>
-              <th className={TH}>สถานะ</th>
-              <th className={TH}>หมายเหตุ</th>
-              <th className={TH}>อัปเดตเมื่อ</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((a) => (
-              <tr key={a.id} className="hover:bg-surface-2">
-                <td className={cx(TD, 'max-w-[240px] truncate font-medium')} title={a.account_code}>
-                  {a.account_code}
-                </td>
-                <td className={TD}>
-                  <BrandTag code={a.brand} />
-                </td>
-                <td className={cx(TD, 'text-muted')}>{a.wallet || '–'}</td>
-                <td className={TD}>{a.owner || '–'}</td>
-                <td className={TD}>
-                  <AccountStatusBadge status={a.status} />
-                </td>
-                <td className={cx(TD, 'max-w-[240px] truncate text-muted')} title={a.note || ''}>
-                  {a.note || '–'}
-                </td>
-                <td className={cx(TD, 'whitespace-nowrap text-muted tabular-nums')}>{fmtDateTime(a.updated_at)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {!rows.length && <EmptyState compact icon={Landmark} title="ไม่พบบัญชี" description="นำเข้าแท็บ Master Mapping เพื่อเพิ่มรายชื่อบัญชี" />}
-      </div>
-    </div>
-  )
-}
-
 /* ----------------------------------------------------------------- rules */
 function RulesTab() {
   const { data, error, initial, reload } = useApi('/rules')
@@ -421,25 +335,48 @@ function RulesTab() {
   )
 }
 
+/** Master Mapping moved to ฝ่าย TrueWallet › ทะเบียนบัญชี (editable there). */
+function MappingPointer() {
+  const { globalSearch } = useFilters()
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 shadow-card">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-ink">
+        <Landmark className="size-[18px]" aria-hidden />
+      </span>
+      <div className="min-w-0 flex-1 text-sm">
+        <p className="font-medium text-fg">Master Mapping (บัญชีที่อนุญาต) ย้ายไปอยู่ที่ ฝ่าย TrueWallet › ทะเบียนบัญชี</p>
+        <p className="text-xs text-muted">ดู / เพิ่ม / แก้ไขบัญชีได้ในระบบโดยตรง พร้อมรายชื่อพนักงานเข้ากะรายวัน</p>
+      </div>
+      <Link
+        to={{ pathname: '/truewallet/front/register/accounts', search: globalSearch }}
+        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-line bg-surface-2 px-3.5 text-sm font-medium text-fg hover:border-line-strong hover:bg-surface-3"
+      >
+        ไปที่บัญชีทั้งหมด <ArrowRight className="size-4" aria-hidden />
+      </Link>
+    </div>
+  )
+}
+
 export default function SettingsPage() {
   const [tab, setTab] = useState('sync')
   return (
-    <Card className="min-w-0">
-      <Tabs
-        className="px-3"
-        value={tab}
-        onChange={setTab}
-        tabs={[
-          { value: 'sync', label: 'แหล่งข้อมูลและการซิงก์', icon: RefreshCw },
-          { value: 'brands', label: 'แบรนด์', icon: Building2 },
-          { value: 'accounts', label: 'Master Mapping', icon: Landmark },
-          { value: 'rules', label: 'กฎการตรวจ', icon: ScrollText },
-        ]}
-      />
-      {tab === 'sync' && <SyncTab />}
-      {tab === 'brands' && <BrandsTab />}
-      {tab === 'accounts' && <AccountsTab />}
-      {tab === 'rules' && <RulesTab />}
-    </Card>
+    <div className="flex flex-col gap-4">
+      <MappingPointer />
+      <Card className="min-w-0">
+        <Tabs
+          className="px-3"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { value: 'sync', label: 'แหล่งข้อมูลและการซิงก์', icon: RefreshCw },
+            { value: 'brands', label: 'แบรนด์', icon: Building2 },
+            { value: 'rules', label: 'กฎการตรวจ', icon: ScrollText },
+          ]}
+        />
+        {tab === 'sync' && <SyncTab />}
+        {tab === 'brands' && <BrandsTab />}
+        {tab === 'rules' && <RulesTab />}
+      </Card>
+    </div>
   )
 }

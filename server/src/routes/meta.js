@@ -1,9 +1,11 @@
 import { Router } from 'express';
-import { db, getSetting, setSetting, logActivity } from '../db.js';
+import { db, getSetting, setSetting, logActivity, SIDES } from '../db.js';
 import { requireRole } from '../auth.js';
 import { config } from '../config.js';
 import { HttpError, intParam } from '../http.js';
-import { googleSheetExportUrl } from '../importer.js';
+import {
+  googleSheetExportUrl, canonicalBrandText, cleanText, normalizeWallet, nicknameFromAccountCode,
+} from '../importer.js';
 import { latestDate } from './stats.js';
 
 export const metaRouter = Router();
@@ -75,8 +77,87 @@ metaRouter.patch('/brands/:code', requireRole('admin'), (req, res) => {
 });
 
 // ---------------------------------------------------------------- reference data from the sheet
-metaRouter.get('/accounts', (_req, res) => {
-  res.json({ rows: db.prepare('SELECT * FROM accounts ORDER BY brand, status, account_code').all() });
+// ---------------------------------------------------------------- Master Mapping (บัญชีที่อนุญาต) CRUD
+const ACCOUNT_FIELDS = ['account_code', 'brand', 'wallet', 'nickname', 'owner', 'status', 'side', 'note'];
+
+metaRouter.get('/accounts', (req, res) => {
+  const side = req.query.side;
+  if (side && !SIDES.includes(side)) throw new HttpError(400, 'side ต้องเป็น front หรือ back');
+  const rows = side
+    ? db.prepare('SELECT * FROM accounts WHERE side = ? ORDER BY brand, status, account_code').all(side)
+    : db.prepare('SELECT * FROM accounts ORDER BY brand, status, account_code').all();
+  res.json({ rows });
+});
+
+function getAccount(id) {
+  const row = db.prepare('SELECT * FROM accounts WHERE id = ?').get(id);
+  if (!row) throw new HttpError(404, 'ไม่พบบัญชี');
+  return row;
+}
+
+function cleanAccount(body, { partial }) {
+  const b = body || {};
+  const out = {};
+  for (const f of ACCOUNT_FIELDS) {
+    if (b[f] === undefined) continue;
+    const v = cleanText(b[f]);
+    if (v && v.length > 200) throw new HttpError(400, `${f} ยาวเกินไป`);
+    out[f] = v;
+  }
+  if (!partial || out.account_code !== undefined) {
+    if (!out.account_code) throw new HttpError(400, 'ต้องกรอกรหัสบัญชี');
+  }
+  if (!partial || out.brand !== undefined) {
+    out.brand = canonicalBrandText(out.brand);
+    if (!out.brand) throw new HttpError(400, 'ต้องระบุแบรนด์');
+  }
+  if (out.wallet !== undefined) out.wallet = normalizeWallet(out.wallet);
+  if (out.side !== undefined || !partial) {
+    out.side = out.side ?? 'front';
+    if (!SIDES.includes(out.side)) throw new HttpError(400, 'side ต้องเป็น front หรือ back');
+  }
+  if (!partial && !out.nickname) out.nickname = nicknameFromAccountCode(out.account_code);
+  return out;
+}
+
+const accountTaken = (code, exceptId = 0) =>
+  !!db.prepare('SELECT 1 FROM accounts WHERE account_code = ? AND id <> ?').get(code, exceptId);
+
+metaRouter.post('/accounts', requireRole('admin'), (req, res) => {
+  const a = cleanAccount(req.body, { partial: false });
+  if (accountTaken(a.account_code)) throw new HttpError(409, `รหัสบัญชี ${a.account_code} มีอยู่แล้ว`);
+  const row = Object.fromEntries(ACCOUNT_FIELDS.map((f) => [f, a[f] ?? null]));
+  const info = db
+    .prepare(`INSERT INTO accounts (${ACCOUNT_FIELDS.join(', ')}) VALUES (${ACCOUNT_FIELDS.map((f) => `@${f}`).join(', ')})`)
+    .run(row);
+  logActivity(req.user.username, 'account.create', { account_code: a.account_code, brand: a.brand, status: a.status });
+  res.status(201).json(getAccount(Number(info.lastInsertRowid)));
+});
+
+metaRouter.patch('/accounts/:id', requireRole('admin'), (req, res) => {
+  const id = Number(req.params.id);
+  const before = getAccount(id);
+  const a = cleanAccount(req.body, { partial: true });
+  if (a.account_code && accountTaken(a.account_code, id)) throw new HttpError(409, `รหัสบัญชี ${a.account_code} มีอยู่แล้ว`);
+  const fields = Object.keys(a);
+  if (fields.length) {
+    db.prepare(
+      `UPDATE accounts SET ${fields.map((f) => `${f} = @${f}`).join(', ')}, updated_at = datetime('now','localtime') WHERE id = @id`,
+    ).run({ ...a, id });
+  }
+  logActivity(req.user.username, 'account.update', {
+    account_code: before.account_code,
+    changes: Object.fromEntries(fields.filter((f) => (before[f] ?? null) !== (a[f] ?? null)).map((f) => [f, [before[f], a[f]]])),
+  });
+  res.json(getAccount(id));
+});
+
+metaRouter.delete('/accounts/:id', requireRole('admin'), (req, res) => {
+  const id = Number(req.params.id);
+  const before = getAccount(id);
+  db.prepare('DELETE FROM accounts WHERE id = ?').run(id);
+  logActivity(req.user.username, 'account.delete', { account_code: before.account_code, brand: before.brand, status: before.status });
+  res.json({ ok: true });
 });
 
 metaRouter.get('/rules', (_req, res) => {

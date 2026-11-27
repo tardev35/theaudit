@@ -46,6 +46,7 @@ type Txn = {
   extra: Record<string, string> | null,
   case_status: CaseStatus, case_note: string | null, case_by: string | null, case_at: string | null,
   batch_id: number | null, source_key: string | null,
+  side: 'front' | 'back',        // TrueWallet หน้าบ้าน (ทีมการตลาด/หน้าบ้าน — ข้อมูลทั้งหมดตอนนี้) | หลังบ้าน (แอดมินตอบแชท — ยังไม่ตรวจ)
   account_status: string | null  // status of account_code in Master Mapping: 'หลัก' | 'สำรอง' | 'ห้ามใช้' | null (not in mapping)
 }
 ```
@@ -194,6 +195,76 @@ Response shape: `{ rows: [...] }`.
 | PUT | `/settings` (admin) | `{ gsheetUrl?, syncIntervalMin? }` (0 = auto-sync off) |
 | GET | `/brands` | → `{ rows: Brand[] }` (all, incl. inactive) |
 | PATCH | `/brands/:code` (admin) | `{ name?, aliases?, active? }` |
-| GET | `/accounts` | → `{ rows: [{ id, account_code, brand, wallet, owner, status, note, updated_at }] }` |
+| GET | `/accounts` | → `{ rows: Account[] }` (see Master Mapping CRUD below; includes `nickname`, `side`) |
 | GET | `/rules` | → `{ rows: [{ id, sort, name, condition, result }] }` |
 | GET | `/activity?page&pageSize` | → `{ rows: [{ id, at, actor, action, detail }], total }` |
+
+## TrueWallet หน้าบ้าน / หลังบ้าน (`side`)
+
+Every transaction has `side: 'front' | 'back'` (default `front`; all data imported so far is `front`).
+`GET /transactions`, `/transactions/export`, `/stats/overview` and `/reports/*` accept an optional `side` filter (omit = both).
+`POST /audit/results` accepts an optional `side` (default `front`).
+
+## ทะเบียนบัญชี — daily roster (staff + TrueWallet accounts used per day)
+
+```ts
+type RosterRow = {
+  id: number, roster_date: string /* YYYY-MM-DD */, shift: string | null /* '07:00–19:00' | 'กะเช้า' */,
+  side: 'front' | 'back', brand: string /* canonical code */,
+  nickname: string | null, full_name: string | null, account_code: string | null, wallet: string | null /* '*1234' */,
+  statement: string | null    /* what statement was sent, e.g. 'คลิป ส่ง 18:40', 'PDF มีรหัส ส่ง 18:56 (ไม่ได้เปิด)' */,
+  check_status: string | null /* e.g. 'ตรวจแล้ว (PEDPRO+คลิป)', 'ตรวจได้เฉพาะฝั่งระบบ', 'รอหลังบ้าน' */,
+  note: string | null, source: 'manual' | 'sheet' | 'api', updated_by: string | null, updated_at: string,
+  mapping_status: string | null  // status of account_code in Master Mapping ('หลัก' | 'สำรอง' | 'ห้ามใช้'); null = not in Master Mapping
+  mapping_brand: string | null   // brand text of that account in Master Mapping, e.g. 'SM / WP'
+}
+```
+
+| method | path | body / response |
+|---|---|---|
+| GET | `/roster?date=YYYY-MM-DD&side=front` | → `{ date, rows: RosterRow[], recentDates: string[] }` (`recentDates` = up to 30 newest dates that have rows; `date` defaults to the newest) |
+| POST | `/roster` (auditor+) | `{ roster_date, shift?, side?, brand, nickname?, full_name?, account_code?, wallet?, statement?, check_status?, note? }` → `RosterRow` |
+| PATCH | `/roster/:id` (auditor+) | any of the fields above → `RosterRow` (row becomes `source: 'manual'` so imports never overwrite it) |
+| DELETE | `/roster/:id` (auditor+) | → `{ ok: true }` |
+| POST | `/roster/copy` (auditor+) | `{ from, to, side? }` → `{ copied }` — copies staff/accounts of `from` into `to` (statement and check_status cleared); 409 if `to` already has rows |
+| GET | `/roster/summary?date&side=front` | → `RosterSummary` (below) |
+
+```ts
+type RosterSummary = {
+  date: string, shift: string | null, side: 'front' | 'back',
+  brands: [{
+    brand: string,
+    staff: [{ nickname, full_name, account_code, wallet }],
+    staffCount: number,
+    total: number, match: number, review: number, violation: number,   // transactions of that brand on that date/side
+    openReview: number, openViolation: number,                          // REVIEW / VIOLATION whose case is not resolved yet
+    result: 'pass' | 'review' | 'violation' | 'none'   // none = no transactions; else by UNRESOLVED cases: openViolation > openReview > pass
+  }],                                    // union of roster brands and brands with transactions, in brand sort order
+  groups: { pass: string[], review: string[], violation: string[], none: string[] }   // brand codes per result
+}
+```
+
+Brands are validated with the brand list / aliases (`TDD` → `TD`, `WE` → `WP`); unknown brand → 400.
+A sheet tab named `Roster DD-MM` is imported as roster for that date (ImportResult `kind: 'roster'`); it replaces earlier
+sheet-sourced rows of that date and never touches manual rows (an incoming row whose brand + account already exists as a manual row is skipped).
+
+## Master Mapping CRUD (บัญชีที่อนุญาต)
+
+```ts
+type Account = { id, account_code, brand /* may be 'SM / WP' */, wallet, nickname, owner /* full name */,
+                 status /* 'หลัก' | 'สำรอง' | 'ห้ามใช้' */, side: 'front' | 'back', note, updated_at }
+```
+
+| method | path | body / response |
+|---|---|---|
+| GET | `/accounts?side=` | → `{ rows: Account[] }` |
+| POST | `/accounts` (admin) | `{ account_code, brand, wallet?, nickname?, owner?, status?, side?, note? }` → `Account` (409 if account_code exists) |
+| PATCH | `/accounts/:id` (admin) | partial → `Account` |
+| DELETE | `/accounts/:id` (admin) | → `{ ok: true }` |
+
+## Audit API additions (token)
+
+| method | path | body / response |
+|---|---|---|
+| PUT | `/audit/roster` | `{ date, shift?, side?, mode?: 'replace' \| 'upsert' (default replace), rows: object[] \| (columns + rows arrays), dryRun? }` → `{ dryRun, date, rows, inserted, updated, removed, keptManual, errors: string[] }`. Row fields: `brand, nickname, full_name, account_code, wallet, statement, check_status, note` (or the sheet's Thai headers) |
+| GET | `/audit/roster?date&side` | → `{ date, rows: RosterRow[] }` |

@@ -4,6 +4,9 @@
 ผลตรวจมาจากทีม audit ที่ใช้ Claude in Chrome เทียบข้อมูลหลังบ้าน (PEDPRO) กับคลิป Statement TrueMoney และสลิป Telegram
 แล้วสรุปลง Google Sheet → ระบบนี้ดึงชีทเข้ามาเก็บใน SQLite (กำลังย้ายไปให้ Claude ใน Cowork เขียนตรงผ่าน Audit API แทน) เพื่อดูย้อนหลัง กรองตามแบรนด์/วันที่ และติดตามเคส
 
+**แผนพัฒนาและเฟสปัจจุบันอยู่ใน `docs/ROADMAP.md`** — อ่านก่อนเริ่มงานใหม่ (เฟส 1: Cowork ตรวจเหมือนเดิม ส่งผลผ่าน Audit API;
+เฟสถัดไป: หลักฐานในระบบ → อ่านสลิป → อ่านวิดีโอ + Audit Engine แทน Cowork) อัปเดตตารางสถานะในไฟล์นั้นเมื่อจบแต่ละเฟส
+
 ผู้ใช้สื่อสารภาษาไทย — UI, ข้อความ error จาก API และ commit message อธิบายเป็นภาษาไทยได้ ส่วนชื่อตัวแปร/โค้ดเป็นภาษาอังกฤษ
 
 ## Stack & commands
@@ -36,13 +39,14 @@ server/src/
   auth.js         scrypt password, session cookie `ac_session`, requireRole(), IMPORT_TOKEN bearer
   http.js         HttpError, query helpers (txnWhere/addIn), CSV
   routes/         transactions, stats (dashboard + reports), imports, users (+auth), meta (meta/settings/brands/accounts/rules/activity),
-                  audit (Audit API ให้ Claude ของทีมเขียนผลตรวจลง DB โดยตรง — สัญญาอยู่ที่ docs/AUDIT-API.md)
+                  audit (Audit API ให้ Claude ของทีมเขียนผลตรวจลง DB โดยตรง — สัญญาอยู่ที่ docs/AUDIT-API.md),
+                  roster (ทะเบียนบัญชีประจำวัน CRUD + copy + สรุป); Master Mapping CRUD อยู่ใน meta (admin)
 client/src/
   lib/            api.js (fetch wrapper, error ภาษาไทย, 401 → login), useApi.js (refetch โดยคงข้อมูลเดิมแบบจางลง),
                   auth.jsx (session + /api/meta), theme.jsx, filters.js (brand/from/to ใน URL), dates.js/format.js (วันที่ไทย, ตัวเลข)
   components/     ui/ (ปุ่ม การ์ด badge modal drawer…), layout/ (Sidebar, TopBar, BrandSelector, DateRangePicker, UserMenu),
                   txn/ (DataTable, columns, TxnDrawer + workflow เคส), charts/ (TrendChart, SegmentBar, StatusLegend)
-  pages/          Dashboard, AuditPage (ใช้ร่วมกันระหว่าง /deposit และ /withdraw), Exceptions, Import, History, Reports,
+  pages/          Dashboard, TrueWallet (หน้าบ้าน/หลังบ้าน + tabs), AuditPage (ฝาก/ถอน), Register (ทะเบียนบัญชี), Exceptions, Import, History, Reports,
                   Users, Settings, Login, ComingSoon (การตลาด / ฝ่ายอื่น / ศูนย์หลักฐาน)
 docs/API.md       สัญญา API ระหว่าง client กับ server — แก้ endpoint เมื่อไหร่ต้องอัปเดตไฟล์นี้ด้วย
 docs/AUDIT-API.md คู่มือ Audit API สำหรับทีม audit/Claude (มีข้อความสั่งงานให้ copy) — ทีมใช้จริง เปลี่ยนสัญญาต้องเข้ากันได้ย้อนหลัง
@@ -51,6 +55,8 @@ docs/AUDIT-API.md คู่มือ Audit API สำหรับทีม audit
 ## Client conventions
 
 - ตัวกรองหลัก (`brand`, `from`, `to`) อยู่ใน URL search params และติดไปทุกเมนู ค่าเริ่มต้น = `latestDate` จาก `/api/meta`
+- เมนู: **ฝ่าย TrueWallet** (`/truewallet`) แยก **หน้าบ้าน** (`/truewallet/front/*`: ฝาก, ถอน, ทะเบียนบัญชี, นำเข้าข้อมูล)
+  กับ **หลังบ้าน** (`/truewallet/back` — แอดมินตอบแชท ยังไม่ตรวจ) — `/deposit`, `/withdraw`, `/import` เดิม redirect มาที่นี่
 - Theme: dark (ค่าเริ่มต้น ตาม ref) / light เก็บใน `localStorage.theme` ใส่ class `dark` ที่ `<html>` (script inline ใน `index.html` กันจอกระพริบ)
   สีทั้งหมดเป็น semantic token ใน `src/index.css` (`bg-surface`, `text-fg`, `text-muted`, `border-line`, `bg-accent-soft`,
   `text-good-ink`/`warn`/`crit` …) — **ใช้ token ห้ามใส่ `dark:` หรือ hex ตรงๆ ใน component**
@@ -65,7 +71,7 @@ docs/AUDIT-API.md คู่มือ Audit API สำหรับทีม audit
 - **โครงชีทต้นทาง**: แท็บละแบรนด์ต่อวัน ชื่อ `<BRAND> <DD-MM>` เช่น `SF 21-11`, `TDD 21-11` มีแถว title (`… SF 21/11/2026 กะเช้า`) + legend ด้านบน
   แล้วหัวตาราง 14 คอลัมน์: วันเวลาระบบ, แบรนด์, รหัสบัญชี, บัญชี TrueMoney, ประเภท, ยอดระบบ, ยอดในสลิป Telegram,
   เวลาสลิป / บัญชีผู้โอน, ยอดในคลิป, Username, ชื่อลูกค้า / ผู้รับ, ช่องทาง / คิว, ผลตรวจ, รายละเอียด
-  แท็บ `Master Mapping` → ตาราง `accounts` (whitelist บัญชี ↔ แบรนด์, สถานะ หลัก/สำรอง/ห้ามใช้), `Rule Setting` → ตาราง `rules`, แท็บอื่น (`Dashboard`) ข้าม
+  แท็บ `Master Mapping` → ตาราง `accounts` (whitelist บัญชี ↔ แบรนด์, สถานะ หลัก/สำรอง/ห้ามใช้), `Rule Setting` → ตาราง `rules`, แท็บ `Roster DD-MM` → ตาราง `roster` (ทะเบียนบัญชีประจำวัน — ตรวจก่อน pattern แท็บแบรนด์ เพราะชื่อหน้าตาเหมือนกัน), แท็บอื่น (`Dashboard`) ข้าม
 - วันที่ในแถวเป็น `DD/MM HH:mm:ss` ไม่มีปี → ใช้ปีจาก title ของแท็บ (รองรับปี พ.ศ. และกะข้ามปีใหม่)
 - เวลาเก็บเป็น string local (`YYYY-MM-DD HH:MM:SS`, Asia/Bangkok) ตามที่อยู่ในชีท **ห้ามแปลง timezone**; กรองด้วย `txn_date`
 - `department`: ฝาก → `deposit`; ถอน และ โอนทุน → `withdraw`; `marketing`/`other` เผื่ออนาคต
@@ -85,6 +91,9 @@ docs/AUDIT-API.md คู่มือ Audit API สำหรับทีม audit
 - งานเคส (`case_status` open/checking/resolved, `case_note`, `case_by`) **ต้องไม่หาย** ตอนซิงก์ซ้ำ; แถว non-MATCH ใหม่ได้ `open`,
   แถวที่กลายเป็น MATCH → `case_status = NULL`; MATCH ไม่มีเคส
 - แบรนด์ที่ไม่รู้จัก (เช่น `WE`) → แถวถูกข้ามพร้อม error ให้ไปเพิ่ม alias ที่ ตั้งค่าระบบ > แบรนด์ (ไม่เดาเอง)
+- `transactions.side` / `accounts.side` / `roster.side`: `front` = TrueWallet หน้าบ้าน (ข้อมูลทั้งหมดตอนนี้), `back` = หลังบ้าน
+- `roster` (ทะเบียนบัญชีประจำวัน): import แทนที่เฉพาะแถวของ source ตัวเอง (`sheet` / `api`) และ**ไม่แตะแถว `manual`** —
+  แถวที่ถูกแก้ในระบบกลายเป็น manual; สรุปรายแบรนด์ = ผ่านเมื่อเคส REVIEW/VIOLATION ของวันนั้น resolved ครบ (`openReview`/`openViolation`)
 - ยอดรวม: ยอดฝาก/ถอนใช้ `system_amount`; `amount = system ?? slip ?? clip` ใช้กับโอนทุนและยอดที่ต้องตรวจ
 
 ## Security
@@ -93,7 +102,8 @@ docs/AUDIT-API.md คู่มือ Audit API สำหรับทีม audit
 - ทุก query ใช้ prepared statement + whitelist ของ sort/filter — ห้ามต่อ string จาก query param เข้า SQL
 - Google Sheet: server สร้าง export URL เองจาก spreadsheet id (fetch ได้เฉพาะ docs.google.com) ชีทต้องแชร์ "ทุกคนที่มีลิงก์ดูได้"
 - `IMPORT_TOKEN` ใช้ได้เฉพาะ `/api/audit/*` และ `/api/imports/*` ในนาม user `api` (สิทธิ์ auditor)
-- ข้อมูลมีชื่อลูกค้า/เบอร์โทร — อย่า log แถวข้อมูล, อย่า commit `data/` หรือ `.env`
+- ข้อมูลมีชื่อลูกค้า/เบอร์โทร — อย่า log แถวข้อมูล, อย่า commit `data/`, `.env` หรือ `docs/prompt.md` (prompt จริงของ Cowork มี token — อยู่ใน .gitignore)
+- Master Mapping (whitelist) แก้ได้เฉพาะ admin ผ่าน UI; ทะเบียนบัญชีประจำวันแก้ได้ตั้งแต่ auditor
 
 ## Gotchas
 

@@ -51,6 +51,11 @@ export function txnWhere(q, { dates = true } = {}) {
     where.push('t.department = @department');
     params.department = String(q.department);
   }
+  if (q.side) {
+    if (!['front', 'back'].includes(String(q.side))) throw new HttpError(400, 'side ต้องเป็น front หรือ back');
+    where.push('t.side = @side');
+    params.side = String(q.side);
+  }
   return { where, params };
 }
 

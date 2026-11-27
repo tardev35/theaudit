@@ -44,12 +44,13 @@ statsRouter.get('/overview', (req, res) => {
   const prevTo = addDays(from, -1);
   const prevFrom = addDays(prevTo, -(span - 1));
   const brand = req.query.brand || undefined;
+  const side = req.query.side || undefined;
 
-  const range = txnWhere({ brand, from, to });
+  const range = txnWhere({ brand, from, to, side });
   const w = whereSql(range.where);
   const totals = db.prepare(`SELECT ${AGG} FROM transactions t ${w}`).get(range.params);
 
-  const prevQ = txnWhere({ brand, from: prevFrom, to: prevTo });
+  const prevQ = txnWhere({ brand, from: prevFrom, to: prevTo, side });
   const prev = db
     .prepare(
       `SELECT COUNT(*) AS total, COALESCE(SUM(result='MATCH'),0) AS match,
@@ -72,7 +73,7 @@ statsRouter.get('/overview', (req, res) => {
   // Trend: the selected range when it is at least 7 days (max 62), otherwise the 7 days ending at `to`.
   const trendTo = to;
   const trendFrom = span >= 7 ? (span > 62 ? addDays(to, -61) : from) : addDays(to, -6);
-  const tq = txnWhere({ brand, from: trendFrom, to: trendTo });
+  const tq = txnWhere({ brand, from: trendFrom, to: trendTo, side });
   const trendRows = db
     .prepare(
       `SELECT t.txn_date AS date, COUNT(*) AS total, SUM(t.result='MATCH') AS match,
@@ -126,7 +127,7 @@ const COUNT_COLUMNS = [
 
 reportsRouter.get('/brands', (req, res) => {
   const { from, to } = resolveRange(req.query);
-  const { where, params } = txnWhere({ from, to, department: req.query.department });
+  const { where, params } = txnWhere({ from, to, department: req.query.department, side: req.query.side });
   const rows = db
     .prepare(
       `SELECT t.brand, ${AGG} FROM transactions t LEFT JOIN brands b ON b.code = t.brand
@@ -148,7 +149,7 @@ reportsRouter.get('/brands', (req, res) => {
 
 reportsRouter.get('/daily', (req, res) => {
   const { from, to } = resolveRange(req.query);
-  const { where, params } = txnWhere({ brand: req.query.brand, from, to, department: req.query.department });
+  const { where, params } = txnWhere({ brand: req.query.brand, from, to, department: req.query.department, side: req.query.side });
   const rows = db
     .prepare(
       `SELECT t.txn_date AS date, COUNT(*) AS total, SUM(t.result='MATCH') AS match,
@@ -168,7 +169,7 @@ reportsRouter.get('/daily', (req, res) => {
 
 reportsRouter.get('/accounts', (req, res) => {
   const { from, to } = resolveRange(req.query);
-  const { where, params } = txnWhere({ brand: req.query.brand, from, to, department: req.query.department });
+  const { where, params } = txnWhere({ brand: req.query.brand, from, to, department: req.query.department, side: req.query.side });
   const rows = db
     .prepare(
       `SELECT t.account_code, MAX(t.wallet_account) AS wallet_account, GROUP_CONCAT(DISTINCT t.brand) AS brand,
