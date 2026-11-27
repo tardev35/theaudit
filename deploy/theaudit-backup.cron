@@ -1,2 +1,4 @@
-# /etc/cron.d/theaudit-backup — สำรองฐานข้อมูลทุกวัน 03:30 เวลาไทย (= 20:30 UTC) เก็บ 14 ไฟล์ล่าสุดใน /opt/theaudit/data/backups
-30 20 * * * theaudit cd /opt/theaudit/server && /usr/bin/node --env-file-if-exists=../.env scripts/backup.js >> /opt/theaudit/data/backup.log 2>&1
+# /etc/cron.d/theaudit-backup — สำรองฐานข้อมูลทุกวัน 03:30 เวลาไทย (= 20:30 UTC ตามเวลาเครื่อง) เก็บ 14 ไฟล์ล่าสุดใน /opt/theaudit/data/backups
+# TZ ใช้กับชื่อไฟล์สำรอง (ไม่เปลี่ยนเวลาที่ cron ทำงาน); umask 077 = ไฟล์สำรองอ่านได้เฉพาะ theaudit (มีข้อมูลลูกค้า)
+TZ=Asia/Bangkok
+30 20 * * * theaudit umask 077; cd /opt/theaudit/server && /usr/bin/node --env-file-if-exists=../.env scripts/backup.js >> /opt/theaudit/data/backup.log 2>&1

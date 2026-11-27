@@ -17,7 +17,8 @@ Environment=NODE_ENV=production
 # เวลาในระบบเป็นเวลาไทย (ปุ่ม "วันนี้", เวลาบันทึกเคส) — ทั้งเครื่องตั้งเป็น UTC ไว้ อย่าเปลี่ยนของทั้งเครื่อง
 Environment=TZ=Asia/Bangkok
 
-# Hardening: เขียนได้เฉพาะโฟลเดอร์ data
+# Hardening: เขียนได้เฉพาะโฟลเดอร์ data; ไฟล์ใหม่ (DB, WAL) อ่านได้เฉพาะ theaudit — เครื่องนี้มีบริการ/ผู้ใช้อื่น
+UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

@@ -1,38 +1,40 @@
 # Deploy — theaudit.center
 
-ระบบรันบน VPS Ubuntu 22.04 ที่ใช้ร่วมกับบริการอื่น (nginx ให้บริการหลายเว็บอยู่แล้ว) โดเมนอยู่หลัง Cloudflare proxy
+ระบบรันบน VPS Ubuntu 22.04 ที่ใช้ร่วมกับบริการอื่น (nginx ให้บริการหลายร้อยเว็บผ่าน :80 อยู่แล้ว) โดเมนอยู่หลัง Cloudflare proxy
 
 ```
-Chrome / Cowork ──HTTPS──▶ Cloudflare ──HTTP──▶ nginx :80 ──▶ Node 127.0.0.1:4410 ──▶ /opt/theaudit/data/audit.db
+Chrome / Cowork ──HTTPS──▶ Cloudflare ──HTTPS (Full)──▶ nginx :443 ──▶ Node 127.0.0.1:4410 ──▶ /opt/theaudit/data/audit.db
 ```
 
 | รายการ | ค่า |
 |---|---|
 | โค้ด | `/opt/theaudit` (clone จาก GitHub) |
 | ผู้ใช้ระบบ | `theaudit` (ไม่ใช่ `audit` — ชื่อนั้นเป็นของบริการอื่นบนเครื่อง) |
-| service | `theaudit.service` (systemd) |
+| service | `theaudit.service` (systemd, `UMask=0077`, `TZ=Asia/Bangkok`) |
 | พอร์ต | `127.0.0.1:4410` (4000/4100 มีบริการอื่นใช้อยู่) |
-| ตั้งค่า | `/opt/theaudit/.env` (chmod 600 — รหัสผ่านแรก, `IMPORT_TOKEN`) |
-| ฐานข้อมูล | `/opt/theaudit/data/audit.db` + สำรองทุกวันที่ `/opt/theaudit/data/backups` |
-| nginx | `/etc/nginx/sites-available/theaudit.center` |
+| ตั้งค่า | `/opt/theaudit/.env` (600 — รหัสผ่านบัญชีแรก, `IMPORT_TOKEN`) |
+| ฐานข้อมูล | `/opt/theaudit/data/audit.db` (โฟลเดอร์ 700) + สำรองทุกวัน 03:30 ที่ `data/backups` |
+| nginx | `sites-available/theaudit.center` (:80 + :443) และ `sites-available/000-default-ssl` (catch-all :443) |
+| ใบรับรอง | Let's Encrypt `/etc/letsencrypt/live/theaudit.center` (webroot `/var/www/theaudit-acme`, ต่ออายุด้วย `certbot.timer`) |
 | log | `journalctl -u theaudit`, `/var/log/nginx/theaudit.*.log` |
 
-กติกาบนเครื่องที่ใช้ร่วมกัน: ห้ามเปลี่ยน timezone ของทั้งเครื่อง (ตั้ง `TZ=Asia/Bangkok` เฉพาะใน service), ห้ามแก้ ufw,
-reload nginx หลัง `nginx -t` ผ่านเท่านั้น และอย่าใส่ `www.` ใน server_name (`conf.d/000-www-redirect.conf` จัดการให้ทุกโดเมน)
+กติกาบนเครื่องที่ใช้ร่วมกัน: ห้ามเปลี่ยน timezone ของทั้งเครื่อง, ห้ามแก้ ufw, reload nginx หลัง `nginx -t` ผ่านเท่านั้น,
+อย่าใส่ `www.` ใน server_name บน :80 (`conf.d/000-www-redirect.conf` จัดการให้ทุกโดเมน) และอย่าลบ `000-default-ssl`
+— theaudit เป็น vhost เดียวที่ฟัง :443 ถ้าไม่มี catch-all การเชื่อมต่อ :443 ของโดเมนอื่นจะตกมาที่แอปนี้
 
-## ติดตั้งครั้งแรก
+## ติดตั้งครั้งแรก (ทำแล้ว — เก็บไว้เป็นบันทึก/ใช้กับเครื่องใหม่)
 
 ```bash
 # ผู้ใช้และโค้ด
 useradd --system --home /opt/theaudit --shell /usr/sbin/nologin theaudit
 mkdir -p /opt/theaudit && chown theaudit:theaudit /opt/theaudit
-sudo -u theaudit git clone https://github.com/tardev35/theaudit.git /opt/theaudit
+sudo -u theaudit -H git clone https://github.com/tardev35/theaudit.git /opt/theaudit
 cd /opt/theaudit
-sudo -u theaudit npm ci
-sudo -u theaudit npm run build
-sudo -u theaudit mkdir -p data
+sudo -u theaudit -H npm ci
+sudo -u theaudit -H npm run build
+sudo -u theaudit -H mkdir -p data && chmod 700 data
 
-# ตั้งค่า (สร้างรหัสผ่าน/token ใหม่เสมอ)
+# ตั้งค่า — สร้างรหัสผ่าน/token ใหม่เสมอ
 sudo -u theaudit cp .env.example .env && chmod 600 .env
 openssl rand -base64 18   # รหัสผ่านบัญชีแรก
 openssl rand -hex 24      # IMPORT_TOKEN
@@ -58,9 +60,20 @@ cp deploy/theaudit.service /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now theaudit
 curl -s http://127.0.0.1:4410/api/health                     # {"ok":true}
 
-# nginx
-cp deploy/nginx-theaudit.center.conf /etc/nginx/sites-available/theaudit.center
+# nginx — ครั้งแรกยังไม่มีใบรับรอง: ใช้ snakeoil ชั่วคราว
+mkdir -p /var/www/theaudit-acme
+cp deploy/nginx-default-ssl.conf /etc/nginx/sites-available/000-default-ssl
+ln -s /etc/nginx/sites-available/000-default-ssl /etc/nginx/sites-enabled/000-default-ssl
+sed -e 's#/etc/letsencrypt/live/theaudit.center/fullchain.pem#/etc/ssl/certs/ssl-cert-snakeoil.pem#' \
+    -e 's#/etc/letsencrypt/live/theaudit.center/privkey.pem#/etc/ssl/private/ssl-cert-snakeoil.key#' \
+    deploy/nginx-theaudit.center.conf > /etc/nginx/sites-available/theaudit.center
 ln -s /etc/nginx/sites-available/theaudit.center /etc/nginx/sites-enabled/theaudit.center
+nginx -t && systemctl reload nginx
+
+# ใบรับรองจริง (challenge วิ่งผ่าน Cloudflare โหมด Full มาที่ :443 ซึ่งยอมรับ snakeoil)
+certbot certonly --webroot -w /var/www/theaudit-acme -d theaudit.center -d www.theaudit.center \
+  --non-interactive --agree-tos --deploy-hook "systemctl reload nginx"
+cp deploy/nginx-theaudit.center.conf /etc/nginx/sites-available/theaudit.center
 nginx -t && systemctl reload nginx
 curl -s https://theaudit.center/api/health                   # {"ok":true}
 
@@ -74,25 +87,26 @@ cp deploy/theaudit-backup.cron /etc/cron.d/theaudit-backup
 
 ```bash
 cd /opt/theaudit
-sudo -u theaudit git pull
-sudo -u theaudit npm ci
-sudo -u theaudit npm run build
+sudo -u theaudit -H git pull
+sudo -u theaudit -H npm ci
+sudo -u theaudit -H npm run build
 systemctl restart theaudit
 curl -s https://theaudit.center/api/health
 ```
 
+ถ้าแก้ไฟล์ใน `deploy/` ต้องคัดลอกไปที่ปลายทางเองด้วย (service → `systemctl daemon-reload`, nginx → `nginx -t` แล้ว reload)
+
 ## สำรอง / กู้คืน
 
-- สำรองเอง: `cd /opt/theaudit && sudo -u theaudit npm run backup -w server`
+- สำรองเอง: `cd /opt/theaudit && sudo -u theaudit -H npm run backup -w server`
 - กู้คืน: `systemctl stop theaudit` → คัดลอกไฟล์สำรองทับ `data/audit.db` แล้วลบ `data/audit.db-wal`, `data/audit.db-shm` →
-  `chown theaudit:theaudit data/audit.db` → `systemctl start theaudit`
+  `chown theaudit:theaudit data/audit.db && chmod 600 data/audit.db` → `systemctl start theaudit`
 - ควรคัดลอกไฟล์ใน `data/backups` ออกไปเก็บนอกเครื่องด้วย (เช่น rclone → Google Drive / S3)
 
 ## Cloudflare
 
-- SSL/TLS ของโซน theaudit.center: ตอนนี้ origin รับเฉพาะ HTTP :80 (เหมือนเว็บอื่นบนเครื่อง) → ใช้โหมด **Flexible** ได้
-  ช่วง Cloudflare → VPS จึงไม่เข้ารหัส ถ้าต้องการเข้ารหัสตลอดทาง ให้ติดตั้งใบรับรองบน origin แล้วเปลี่ยนเป็น **Full (strict)**
-- ไม่ต้องเปิด "Always Use HTTPS" ก็ได้ — nginx ส่งผู้ที่เข้า http:// ไป https:// ให้แล้ว (ดู `X-Forwarded-Proto`)
+- โซน theaudit.center ตั้ง SSL/TLS แบบ **Full** → Cloudflare ต่อมาที่ :443 (ต่างจากเว็บอื่นบนเครื่องที่เป็น Flexible ผ่าน :80)
+- origin มีใบรับรอง Let's Encrypt ที่ถูกต้องแล้ว → เปลี่ยนเป็น **Full (strict)** ได้ (แนะนำ — Cloudflare จะตรวจใบรับรองของ origin ด้วย)
 - อย่าเผยแพร่ IP ของ VPS (repo นี้เป็น public) — Cloudflare ซ่อน IP ไว้ให้
 
 ## Flow ของ Cowork

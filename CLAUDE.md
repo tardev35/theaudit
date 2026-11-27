@@ -17,8 +17,9 @@
 - `npm run backup -w server` — สำรอง DB แบบ online (`db.backup`) ไป `data/backups` เก็บ `BACKUP_KEEP` ไฟล์ (รันจาก root ของ repo)
 - ตั้งค่าใน `.env` ที่ root (ดู `.env.example`) — โหลดด้วย `node --env-file-if-exists`, ไม่ใช้ dotenv
 - ฐานข้อมูล: `data/audit.db` (WAL) — บน production มีข้อมูลจริงและงานเคสของทีม **ห้ามลบ/รีเซ็ต** ให้สำรองก่อนแก้ทุกครั้ง
-- Production: **https://theaudit.center** — Cloudflare → nginx :80 → `theaudit.service` (Node `127.0.0.1:4410`) ใน `/opt/theaudit`
-  บน VPS ที่ใช้ร่วมกับบริการอื่น ขั้นตอน/กติกาใน `docs/DEPLOY.md`, ไฟล์ตั้งค่าใน `deploy/`
+- Production: **https://theaudit.center** — Cloudflare (SSL Full) → nginx :443 (Let's Encrypt) → `theaudit.service` (Node `127.0.0.1:4410`)
+  ใน `/opt/theaudit` บน VPS ที่ใช้ร่วมกับบริการอื่น (theaudit เป็น vhost เดียวบน :443 — `000-default-ssl` เป็น catch-all ห้ามลบ)
+  ขั้นตอน/กติกาใน `docs/DEPLOY.md`, ไฟล์ตั้งค่าใน `deploy/`
   (`HOST=127.0.0.1`, `COOKIE_SECURE=true`, `NODE_ENV=production`, `TZ=Asia/Bangkok` เฉพาะใน service) health check: `GET /api/health`
 - repo (`github.com/tardev35/theaudit`) เป็น **public**: ห้าม commit ข้อมูลจริง (ชื่อลูกค้า เบอร์ ชื่อพนักงาน/บัญชี) ใช้ข้อมูลสมมติในตัวอย่าง
   ห้ามใส่ IP ของ VPS (Cloudflare ซ่อนไว้) รหัสผ่าน หรือ token
