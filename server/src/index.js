@@ -13,6 +13,7 @@ import { importsRouter } from './routes/imports.js';
 import { auditRouter } from './routes/audit.js';
 import { rosterRouter } from './routes/roster.js';
 import { importGoogleSheet, migrateRowKeys } from './importer.js';
+import { HttpError } from './http.js';
 
 migrateRowKeys();
 ensureAdmin();
@@ -56,11 +57,13 @@ if (fs.existsSync(path.join(config.clientDist, 'index.html'))) {
 // eslint-disable-next-line no-unused-vars
 app.use((err, _req, res, _next) => {
   const status = err.status || err.statusCode || 500;
-  if (status >= 500) console.error(err);
+  // HttpError messages are written for the user (e.g. 503 "API key not configured"); anything else 5xx is hidden.
+  const intended = err instanceof HttpError;
+  if (status >= 500 && !intended) console.error(err);
   const message =
     err.type === 'entity.too.large' ? 'ข้อมูลใหญ่เกินกำหนด' :
     err.type === 'entity.parse.failed' ? 'รูปแบบ JSON ไม่ถูกต้อง' :
-    status >= 500 ? 'เกิดข้อผิดพลาดในระบบ' : err.message;
+    status >= 500 && !intended ? 'เกิดข้อผิดพลาดในระบบ' : err.message;
   res.status(status).json({ error: message });
 });
 

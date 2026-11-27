@@ -268,3 +268,24 @@ type Account = { id, account_code, brand /* may be 'SM / WP' */, wallet, nicknam
 |---|---|---|
 | PUT | `/audit/roster` | `{ date, shift?, side?, mode?: 'replace' \| 'upsert' (default replace), rows: object[] \| (columns + rows arrays), dryRun? }` → `{ dryRun, date, rows, inserted, updated, removed, keptManual, errors: string[] }`. Row fields: `brand, nickname, full_name, account_code, wallet, statement, check_status, note` (or the sheet's Thai headers) |
 | GET | `/audit/roster?date&side` | → `{ date, rows: RosterRow[] }` |
+
+## ทะเบียนบัญชี — import (file / paste / image)
+
+Read first (preview, nothing saved), then save what the user confirmed. auditor+.
+
+| method | path | body / response |
+|---|---|---|
+| POST | `/roster/parse/file?filename=` | raw `.xlsx` / `.csv` bytes → `RosterPreview` (+ `sheet`: the tab used — a tab named `Roster…` first, else the first tab with a roster header) |
+| POST | `/roster/parse/table` | `{ table: string[][] }` (TSV pasted from Google Sheets, parsed in the browser) → `RosterPreview` |
+| POST | `/roster/parse/image` | raw image bytes, `Content-Type: image/png \| image/jpeg \| image/webp \| image/gif`, ≤ 5 MB → `RosterPreview` (+ `notes`, `model`, `usage`). Read by Claude API; 503 when `ANTHROPIC_API_KEY` is not set |
+| POST | `/roster/import` | `{ date, shift?, side?, source: 'sheet' \| 'image', mode?: 'replace' \| 'upsert', rows }` → `{ date, side, source, rows, inserted, updated, unchanged, removed, keptManual }`. 400 if any row's brand is unknown. `replace` only replaces rows of the same `source` for that day; manual rows are never touched |
+
+```ts
+type RosterPreview = {
+  source: 'sheet' | 'image', date: string | null, shift: string | null, unknownBrands: number,
+  rows: [{ brand: string | null /* null = unknown, see brand_raw */, brand_raw, nickname, full_name, account_code, wallet,
+           statement, check_status, note, mapping_status, mapping_brand }]
+}
+```
+
+`GET /meta` also returns `features: { rosterImage: boolean }` (image reading available).

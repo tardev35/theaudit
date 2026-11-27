@@ -1,5 +1,5 @@
 // ทะเบียนบัญชี (daily roster) + Master Mapping helpers shared by the register views.
-import { CircleCheck, Minus, OctagonX, PenLine, Sheet, ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX, Terminal, TriangleAlert } from 'lucide-react'
+import { CircleCheck, ImageUp, Minus, OctagonX, PenLine, Sheet, ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX, Terminal, TriangleAlert } from 'lucide-react'
 
 export const SIDE_META = {
   front: { key: 'front', th: 'หน้าบ้าน', en: 'Front office' },
@@ -12,6 +12,7 @@ export const ACCOUNT_STATUSES = ['หลัก', 'สำรอง', 'ห้า�
 export const ROSTER_SOURCE = {
   sheet: { th: 'นำเข้าจากชีท', icon: Sheet },
   api: { th: 'API', icon: Terminal },
+  image: { th: 'อ่านจากรูป', icon: ImageUp },
   manual: { th: 'แก้ในระบบ', icon: PenLine },
 }
 

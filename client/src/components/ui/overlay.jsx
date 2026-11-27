@@ -60,7 +60,7 @@ export function Modal({ open, onClose, title, description, children, footer, siz
   const titleId = useId()
   useDialogBehavior(open, onClose, ref, initialFocusRef)
   if (!open) return null
-  const width = { sm: 'max-w-sm', md: 'max-w-lg', lg: 'max-w-2xl', xl: 'max-w-4xl' }[size]
+  const width = { sm: 'max-w-sm', md: 'max-w-lg', lg: 'max-w-2xl', xl: 'max-w-4xl', '2xl': 'max-w-6xl' }[size]
   return createPortal(
     <div className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto p-4 sm:items-center">
       <div className="animate-fade-in fixed inset-0 bg-[var(--overlay)] backdrop-blur-[2px]" onClick={onClose} aria-hidden />

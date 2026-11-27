@@ -7,13 +7,14 @@ import {
   googleSheetExportUrl, canonicalBrandText, cleanText, normalizeWallet, nicknameFromAccountCode,
 } from '../importer.js';
 import { latestDate } from './stats.js';
+import { visionEnabled } from '../vision.js';
 
 export const metaRouter = Router();
 
 metaRouter.get('/meta', (req, res) => {
   const brands = db.prepare('SELECT * FROM brands WHERE active = 1 ORDER BY sort, code').all();
   const openCases = db.prepare("SELECT COUNT(*) AS n FROM transactions WHERE case_status IN ('open','checking')").get().n;
-  res.json({ user: req.user, brands, latestDate: latestDate(), openCases });
+  res.json({ user: req.user, brands, latestDate: latestDate(), openCases, features: { rosterImage: visionEnabled() } });
 });
 
 // ---------------------------------------------------------------- settings

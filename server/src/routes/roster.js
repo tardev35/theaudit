@@ -1,9 +1,12 @@
 // ทะเบียนบัญชี — staff + TrueWallet accounts in use per day, and the daily summary card.
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { db, brandResolver, logActivity, SIDES } from '../db.js';
 import { requireRole } from '../auth.js';
 import { HttpError, dateParam, todayLocal } from '../http.js';
-import { cleanText, normalizeWallet } from '../importer.js';
+import {
+  cleanText, normalizeWallet, parseRosterTable, parseRosterFile, previewRosterRows, saveRosterImport,
+} from '../importer.js';
+import { readRosterImage } from '../vision.js';
 
 export const rosterRouter = Router();
 
@@ -153,6 +156,59 @@ rosterRouter.delete('/:id', requireRole('auditor'), (req, res) => {
   db.prepare('DELETE FROM roster WHERE id = ?').run(id);
   logActivity(req.user.username, 'roster.delete', { id, date: before.roster_date, brand: before.brand, account: before.account_code });
   res.json({ ok: true });
+});
+
+// ---------------------------------------------------------------- import: preview first, then save
+// The three parse endpoints only read and return preview rows; nothing is saved until POST /import.
+
+const previewResponse = (source, parsed, rows, extra = {}) => ({
+  source,
+  date: parsed.date ?? null,
+  shift: parsed.shift ?? null,
+  rows,
+  unknownBrands: rows.filter((r) => !r.brand).length,
+  ...extra,
+});
+
+/** Cells pasted from Google Sheets / Excel (TSV parsed in the browser). */
+rosterRouter.post('/parse/table', requireRole('auditor'), (req, res) => {
+  const table = req.body?.table;
+  if (!Array.isArray(table) || !table.length || !table.every(Array.isArray)) throw new HttpError(400, 'ไม่มีข้อมูลตาราง');
+  if (table.length > 3000) throw new HttpError(400, 'ข้อมูลยาวเกินไป');
+  const parsed = parseRosterTable(table);
+  if (!parsed) throw new HttpError(400, 'ไม่พบหัวตารางของทะเบียนบัญชี — คัดลอกให้ติดแถวหัวคอลัมน์ (แบรนด์, ชื่อเล่น, รหัสบัญชี …) มาด้วย');
+  res.json(previewResponse('sheet', parsed, previewRosterRows(parsed.objects)));
+});
+
+/** .xlsx / .csv file (raw bytes). */
+rosterRouter.post(
+  '/parse/file',
+  requireRole('auditor'),
+  express.raw({ type: () => true, limit: '20mb' }),
+  (req, res) => {
+    if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, 'ไม่พบไฟล์');
+    const filename = String(req.query.filename || 'roster.xlsx').slice(0, 200);
+    const parsed = parseRosterFile(req.body, filename);
+    res.json(previewResponse('sheet', parsed, previewRosterRows(parsed.objects), { sheet: parsed.sheet }));
+  },
+);
+
+/** Photo / screenshot (raw bytes, Content-Type image/*) read by Claude API. */
+rosterRouter.post(
+  '/parse/image',
+  requireRole('auditor'),
+  express.raw({ type: () => true, limit: '8mb' }),
+  async (req, res) => {
+    const type = String(req.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    const out = await readRosterImage(req.body, type);
+    logActivity(req.user.username, 'roster.read_image', { rows: out.rows.length, model: out.model, usage: out.usage });
+    res.json(previewResponse('image', out, previewRosterRows(out.rows), { notes: out.notes, model: out.model, usage: out.usage }));
+  },
+);
+
+/** Save the rows the user confirmed in the preview. */
+rosterRouter.post('/import', requireRole('auditor'), (req, res) => {
+  res.json(saveRosterImport(req.body, { actor: req.user.username }));
 });
 
 /** Start a new day from an earlier one: same staff/accounts, statement and check status cleared. */

@@ -114,3 +114,14 @@ curl -s https://theaudit.center/api/health
 โค้ดใน prompt (docs/AUDIT-API.md หัวข้อ 8) เรียก `https://theaudit.center/api/audit/...` แบบระบุโดเมนเต็ม (รันผิดแท็บแล้วเบราว์เซอร์บล็อก ข้อมูลไม่หลุด)
 ตั้ง `<BASE>` = `https://theaudit.center` และล็อกอินบัญชี `claude-audit` (สิทธิ์ auditor) ค้างไว้ใน Chrome ที่ Cowork ใช้
 (การล็อกอินหมดอายุตาม `SESSION_DAYS` → Claude จะได้ 401 แล้วหยุดแจ้งผู้ใช้ ให้คนล็อกอินใหม่)
+
+## เปิดใช้การอ่านรูปทะเบียนบัญชี (Claude API)
+
+ทะเบียนบัญชี → นำเข้า → รูปภาพ ใช้ Claude API (คิดค่าใช้จ่ายต่อรูปจากบัญชี Claude Console ของบริษัท แยกจาก Cowork)
+
+```bash
+sudo -u theaudit nano /opt/theaudit/.env      # เพิ่มบรรทัด ANTHROPIC_API_KEY=sk-ant-...
+systemctl restart theaudit
+```
+
+ไม่มี key = ปุ่มรูปภาพแจ้งว่ายังไม่เปิดใช้ ส่วนนำเข้าไฟล์ชีท/วางจากชีทใช้ได้ตามปกติ

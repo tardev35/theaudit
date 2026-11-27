@@ -540,34 +540,99 @@ function saveRoster(rows, { date, shift, side, source, mode, dryRun, actor }) {
 
 const TIME_RANGE = /(\d{1,2}[:.]\d{2})\s*[–—-]\s*(\d{1,2}[:.]\d{2})/;
 
-/** Sheet tab "Roster DD-MM": title row "รายชื่อพนักงานเข้ากะ 26/11/2026 (07:00–19:00) แยกตามแบรนด์" + header + rows. */
-function importRosterSheet(table, { name, dryRun, actor }) {
-  const out = emptySheetResult(name, 'roster');
+/**
+ * Find a roster table in sheet cells (a "Roster DD-MM" tab, any uploaded sheet, or a paste):
+ * title rows (date "26/11/2026", shift "(07:00–19:00)") + header row + data rows keyed by header text.
+ * Returns null when no roster header is found.
+ */
+export function parseRosterTable(table, { name = '' } = {}) {
   const hIdx = table.slice(0, 15).findIndex((r) => {
     const fields = (r || []).map(rosterFieldOf).filter(Boolean);
     return fields.includes('brand') && new Set(fields).size >= 3;
   });
-  if (hIdx < 0) {
-    out.kind = 'skipped';
-    out.errors.push('ไม่พบหัวตารางของทะเบียนบัญชี (ต้องมี "แบรนด์" และคอลัมน์อื่นอย่างน้อย 2 คอลัมน์)');
-    return out;
-  }
+  if (hIdx < 0) return null;
   const titleRows = table.slice(0, hIdx);
   const titleText = titleRows.flat().map((c) => String(c ?? '')).join(' ');
   const info = parseTitle(titleRows);
-  let date = info.date;
+  let date = info.date || null;
   if (!date) {
-    const m = name.match(/(\d{1,2})-(\d{1,2})\s*$/);
+    const m = String(name).match(/(\d{1,2})-(\d{1,2})\s*$/);
     if (m) date = `${new Date().getFullYear()}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-  }
-  if (!date) {
-    out.errors.push('ไม่พบวันที่ของทะเบียนบัญชี (ใส่วันที่แบบ 26/11/2026 ในแถวหัวเรื่อง หรือชื่อแท็บ "Roster 26-11")');
-    return out;
   }
   const tr = titleText.match(TIME_RANGE);
   const shift = info.shift || (tr ? `${tr[1].replace('.', ':')}–${tr[2].replace('.', ':')}` : null);
   const header = table[hIdx];
-  const objects = table.slice(hIdx + 1).map((r) => Object.fromEntries(header.map((h, i) => [h, r?.[i] ?? ''])));
+  const objects = table
+    .slice(hIdx + 1)
+    .map((r) => Object.fromEntries(header.map((h, i) => [h, r?.[i] ?? ''])));
+  return { date, shift, title: info.title || null, objects };
+}
+
+/**
+ * Lenient rows for an import preview: fields mapped, wallet normalized, brand resolved (null when unknown,
+ * the text kept in brand_raw so the user can fix it), plus the Master Mapping status of the account.
+ */
+export function previewRosterRows(objects) {
+  const resolveBrand = brandResolver();
+  const mapping = db.prepare('SELECT status, brand FROM accounts WHERE account_code = ?');
+  const rows = [];
+  for (const obj of objects) {
+    const r = {};
+    for (const [k, v] of Object.entries(obj || {})) {
+      const f = ROSTER_FIELDS.includes(k) ? k : rosterFieldOf(k);
+      if (f && (r[f] == null || r[f] === '')) r[f] = v;
+    }
+    if (!ROSTER_FIELDS.some((f) => cleanText(r[f]))) continue;
+    const row = {
+      brand: resolveBrand(r.brand),
+      brand_raw: cleanText(r.brand),
+      nickname: cleanText(r.nickname),
+      full_name: cleanText(r.full_name),
+      account_code: cleanText(r.account_code),
+      wallet: normalizeWallet(r.wallet),
+      statement: cleanText(r.statement),
+      check_status: cleanText(r.check_status),
+      note: cleanText(r.note),
+    };
+    const m = row.account_code ? mapping.get(row.account_code) : null;
+    rows.push({ ...row, mapping_status: m?.status ?? null, mapping_brand: m?.brand ?? null });
+  }
+  return rows;
+}
+
+/** POST /api/roster/import — save rows confirmed in the import preview (file, paste or image). */
+export function saveRosterImport(body, { actor }) {
+  const b = body || {};
+  if (!isDate(b.date)) throw new HttpError(400, 'ต้องระบุวันที่ของทะเบียน (YYYY-MM-DD)');
+  const side = sideParam(b.side);
+  const source = ['sheet', 'image'].includes(b.source) ? b.source : 'sheet';
+  const mode = b.mode ?? 'replace';
+  if (!['upsert', 'replace'].includes(mode)) throw new HttpError(400, 'mode ต้องเป็น "upsert" หรือ "replace"');
+  if (!Array.isArray(b.rows) || !b.rows.length) throw new HttpError(400, 'ไม่มีรายชื่อให้บันทึก');
+  if (b.rows.length > 2000) throw new HttpError(400, 'บันทึกได้ไม่เกิน 2000 แถวต่อครั้ง');
+  const shift = b.shift ? String(b.shift).trim().slice(0, 50) : null;
+  const { rows, errors } = normalizeRosterObjects(b.rows, brandResolver());
+  if (errors.length) throw new HttpError(400, `แก้แบรนด์ให้ถูกก่อนบันทึก — ${errors.slice(0, 3).join(' · ')}`);
+  const res = saveRoster(rows, { date: b.date, shift, side, source, mode, dryRun: false, actor });
+  logActivity(actor, 'roster.import', { date: b.date, side, source, mode, rows: rows.length, ...res });
+  return { date: b.date, side, source, rows: rows.length, ...res };
+}
+
+/** Sheet tab "Roster DD-MM": title row "รายชื่อพนักงานเข้ากะ 26/11/2026 (07:00–19:00) แยกตามแบรนด์" + header + rows. */
+function importRosterSheet(table, { name, dryRun, actor }) {
+  const out = emptySheetResult(name, 'roster');
+  const parsed = parseRosterTable(table, { name });
+  if (!parsed) {
+    out.kind = 'skipped';
+    out.errors.push('ไม่พบหัวตารางของทะเบียนบัญชี (ต้องมี "แบรนด์" และคอลัมน์อื่นอย่างน้อย 2 คอลัมน์)');
+    return out;
+  }
+  const { date, shift, objects } = parsed;
+  const info = { title: parsed.title };
+  if (!date) {
+    out.errors.push('ไม่พบวันที่ของทะเบียนบัญชี (ใส่วันที่แบบ 26/11/2026 ในแถวหัวเรื่อง หรือชื่อแท็บ "Roster 26-11")');
+    return out;
+  }
   const { rows, errors } = normalizeRosterObjects(objects, brandResolver());
   Object.assign(out, { date, shift, title: info.title || null, rows: rows.length, errors });
   const res = saveRoster(rows, { date, shift, side: 'front', source: 'sheet', mode: 'replace', dryRun, actor });
@@ -614,16 +679,34 @@ function summarize(sheets, dryRun, kind = 'transactions') {
   return { dryRun: !!dryRun, sheets, totals };
 }
 
-/** Parse a whole workbook (xlsx / csv bytes). Brand-day tabs, Master Mapping and Rule Setting are recognised. */
-export function importWorkbook(buffer, { filename = 'upload', source = 'xlsx', dryRun = false, actor }) {
-  let wb;
+/** xlsx / csv bytes -> SheetJS workbook. CSV is read as UTF-8 text with raw cells (no date guessing). */
+function readWorkbook(buffer, filename) {
   try {
-    wb = /\.(csv|tsv|txt)$/i.test(filename)
+    return /\.(csv|tsv|txt)$/i.test(filename)
       ? XLSX.read(buffer.toString('utf8').replace(/^﻿/, ''), { type: 'string', raw: true })
       : XLSX.read(buffer, { type: 'buffer', cellDates: false });
   } catch (e) {
     throw new HttpError(400, `อ่านไฟล์ไม่ได้: ${e.message}`);
   }
+}
+
+/**
+ * Roster from an uploaded file (any sheet layout): prefers a tab named "Roster…", otherwise the first tab
+ * that has a roster header. Returns { sheet, date, shift, title, objects } or throws 400.
+ */
+export function parseRosterFile(buffer, filename) {
+  const wb = readWorkbook(buffer, filename);
+  const names = [...wb.SheetNames].sort((a, b) => Number(!/^roster/i.test(a.trim())) - Number(!/^roster/i.test(b.trim())));
+  for (const name of names) {
+    const parsed = parseRosterTable(sheetToTable(wb.Sheets[name]), { name });
+    if (parsed) return { sheet: name, ...parsed };
+  }
+  throw new HttpError(400, 'ไม่พบตารางทะเบียนบัญชีในไฟล์ (ต้องมีหัวคอลัมน์ "แบรนด์" และคอลัมน์อื่น เช่น ชื่อเล่น, รหัสบัญชี)');
+}
+
+/** Parse a whole workbook (xlsx / csv bytes). Brand-day tabs, Master Mapping and Rule Setting are recognised. */
+export function importWorkbook(buffer, { filename = 'upload', source = 'xlsx', dryRun = false, actor }) {
+  const wb = readWorkbook(buffer, filename);
   const resolveBrand = brandResolver();
   const sheets = [];
   const single = wb.SheetNames.length === 1;

@@ -37,10 +37,11 @@ server/src/
   normalize.js    แปลงตารางดิบ (string[][]) → record: หา header row, map หัวคอลัมน์ไทย/อังกฤษ, parse วันที่/ยอดเงิน/ผลตรวจ
   importer.js     workbook/table → normalize → upsert; Google Sheet export; Master Mapping; Rule Setting
   auth.js         scrypt password, session cookie `ac_session`, requireRole(), IMPORT_TOKEN bearer
-  http.js         HttpError, query helpers (txnWhere/addIn), CSV
+  http.js         HttpError, query helpers (txnWhere/addIn), CSV — HttpError message ถูกส่งถึงผู้ใช้แม้เป็น 5xx (error อื่นถูกซ่อน)
+  vision.js       Claude API (@anthropic-ai/sdk) อ่านรูปทะเบียนบัญชี → แถวตัวอย่าง (structured output, refusal fallback) — ต้องมี ANTHROPIC_API_KEY
   routes/         transactions, stats (dashboard + reports), imports, users (+auth), meta (meta/settings/brands/accounts/rules/activity),
                   audit (Audit API ให้ Claude ของทีมเขียนผลตรวจลง DB โดยตรง — สัญญาอยู่ที่ docs/AUDIT-API.md),
-                  roster (ทะเบียนบัญชีประจำวัน CRUD + copy + สรุป); Master Mapping CRUD อยู่ใน meta (admin)
+                  roster (ทะเบียนบัญชีประจำวัน CRUD + copy + สรุป + นำเข้า: parse/file|table|image → preview → /import); Master Mapping CRUD อยู่ใน meta (admin)
 client/src/
   lib/            api.js (fetch wrapper, error ภาษาไทย, 401 → login), useApi.js (refetch โดยคงข้อมูลเดิมแบบจางลง),
                   auth.jsx (session + /api/meta), theme.jsx, filters.js (brand/from/to ใน URL), dates.js/format.js (วันที่ไทย, ตัวเลข)
@@ -93,7 +94,7 @@ docs/AUDIT-API.md คู่มือ Audit API สำหรับทีม audit
 - แบรนด์ที่ไม่รู้จัก (เช่น `WE`) → แถวถูกข้ามพร้อม error ให้ไปเพิ่ม alias ที่ ตั้งค่าระบบ > แบรนด์ (ไม่เดาเอง)
 - `transactions.side` / `accounts.side` / `roster.side`: `front` = TrueWallet หน้าบ้าน (ข้อมูลทั้งหมดตอนนี้), `back` = หลังบ้าน
 - `roster` (ทะเบียนบัญชีประจำวัน): import แทนที่เฉพาะแถวของ source ตัวเอง (`sheet` / `api`) และ**ไม่แตะแถว `manual`** —
-  แถวที่ถูกแก้ในระบบกลายเป็น manual; สรุปรายแบรนด์ = ผ่านเมื่อเคส REVIEW/VIOLATION ของวันนั้น resolved ครบ (`openReview`/`openViolation`)
+  แถวที่ถูกแก้ในระบบกลายเป็น manual; source ที่มี: manual / sheet / api / image (นำเข้าจากรูปต้องผ่านหน้าตรวจก่อนบันทึกเสมอ); สรุปรายแบรนด์ = ผ่านเมื่อเคส REVIEW/VIOLATION ของวันนั้น resolved ครบ (`openReview`/`openViolation`)
 - ยอดรวม: ยอดฝาก/ถอนใช้ `system_amount`; `amount = system ?? slip ?? clip` ใช้กับโอนทุนและยอดที่ต้องตรวจ
 
 ## Security

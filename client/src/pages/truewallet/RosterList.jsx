@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState } from 'react'
-import { CalendarSearch, CopyPlus, Pencil, Plus, ShieldAlert, ShieldX, Trash2, UserPlus, Users } from 'lucide-react'
+import { CalendarSearch, CopyPlus, FileUp, Pencil, Plus, ShieldAlert, ShieldX, Trash2, UserPlus, Users } from 'lucide-react'
 import { AccountStatusBadge, BrandTag } from '../../components/ui/badges'
 import { ConfirmDialog, Modal } from '../../components/ui/overlay'
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, Input, LoadingBlock, Select, Stale, Textarea, cx } from '../../components/ui/ui'
@@ -21,6 +21,7 @@ import {
 } from '../../lib/roster'
 import { useToast } from '../../lib/toast'
 import { useApi } from '../../lib/useApi'
+import RosterImport from './RosterImport'
 
 const TH = 'sticky top-0 z-10 border-b border-line bg-surface-2 px-3 py-2.5 text-left text-xs font-semibold whitespace-nowrap text-muted'
 const TD = 'border-b border-line px-3 py-2 align-middle'
@@ -350,6 +351,7 @@ export default function RosterList({ date, brand, roster, recentDates, setFilter
   const [editing, setEditing] = useState(null) // null | 'new' | RosterRow
   const [deleting, setDeleting] = useState(null)
   const [busy, setBusy] = useState(null) // 'delete' | 'copy'
+  const [importing, setImporting] = useState(false)
   const { data, error, initial, refreshing, reload } = roster
 
   const allRows = useMemo(() => data?.rows || [], [data])
@@ -453,6 +455,11 @@ export default function RosterList({ date, brand, roster, recentDates, setFilter
         </div>
         {copyButton}
         {can.write && (
+          <Button icon={FileUp} onClick={() => setImporting(true)}>
+            นำเข้า
+          </Button>
+        )}
+        {can.write && (
           <Button variant="primary" icon={Plus} onClick={() => setEditing('new')}>
             เพิ่มรายชื่อ
           </Button>
@@ -468,7 +475,7 @@ export default function RosterList({ date, brand, roster, recentDates, setFilter
           description={
             dayEmpty
               ? can.write
-                ? 'เพิ่มรายชื่อทีละคน คัดลอกจากวันก่อน หรือนำเข้าแท็บ “Roster วว-ดด” จากชีท'
+                ? 'เพิ่มรายชื่อทีละคน คัดลอกจากวันก่อน หรือนำเข้าจากไฟล์ชีท / วางจากชีท / รูปภาพ'
                 : 'ทีมตรวจยังไม่ได้ลงทะเบียนรายชื่อของวันนี้'
               : 'วันนี้มีรายชื่อของแบรนด์อื่น — เลือก “ทุกแบรนด์” เพื่อดูทั้งหมด'
           }
@@ -477,6 +484,11 @@ export default function RosterList({ date, brand, roster, recentDates, setFilter
               {can.write && (
                 <Button variant="primary" icon={UserPlus} onClick={() => setEditing('new')}>
                   เพิ่มรายชื่อ
+                </Button>
+              )}
+              {can.write && (
+                <Button icon={FileUp} onClick={() => setImporting(true)}>
+                  นำเข้า
                 </Button>
               )}
               {dayEmpty && copyButton}
@@ -626,6 +638,15 @@ export default function RosterList({ date, brand, roster, recentDates, setFilter
             </>
           )
         }
+      />
+      <RosterImport
+        open={importing}
+        onClose={() => setImporting(false)}
+        date={date}
+        onDone={(d) => {
+          reload()
+          if (d && d !== date) setFilters({ from: d, to: d })
+        }}
       />
     </Card>
   )

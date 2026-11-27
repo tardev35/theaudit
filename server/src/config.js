@@ -17,6 +17,9 @@ export const config = {
   adminPassword: process.env.ADMIN_PASSWORD || '',
   cookieSecure: process.env.COOKIE_SECURE === 'true',
   sessionDays: Number(process.env.SESSION_DAYS || 7),
+  // Claude API — reads roster screenshots in ทะเบียนบัญชี (feature is off when the key is empty).
+  anthropicApiKey: process.env.ANTHROPIC_API_KEY || '',
+  anthropicModel: process.env.ANTHROPIC_MODEL || 'claude-opus-5-5',
 };
 
 // The 16 brands of the organisation. Aliases map codes used in sheet tabs / brand columns.
