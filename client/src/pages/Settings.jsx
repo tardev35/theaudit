@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowRight, Building2, Check, CircleCheck, KeyRound, Landmark, Pencil, RefreshCw, Save, ScrollText, TriangleAlert, X } from 'lucide-react'
+import { ArrowRight, Bot, Building2, Check, CircleCheck, KeyRound, Landmark, Pencil, RefreshCw, Save, ScrollText, TriangleAlert, X } from 'lucide-react'
 import { BrandTag, ResultBadge } from '../components/ui/badges'
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, Input, LoadingBlock, Select, Stale, Switch, Tabs, cx, inputCls } from '../components/ui/ui'
 import { api } from '../lib/api'
@@ -357,6 +357,68 @@ function MappingPointer() {
   )
 }
 
+/* ------------------------------------------------------------ audit engine */
+function EngineTab() {
+  const { can } = useAuth()
+  const toast = useToast()
+  const { data, error, initial, reload } = useApi('/settings')
+  const [model, setModel] = useState('')
+  const [conc, setConc] = useState(4)
+  const [keep, setKeep] = useState(3)
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    if (data?.engine) {
+      setModel(data.engine.model)
+      setConc(data.engine.concurrency)
+      setKeep(data.engine.keepVideoDays)
+    }
+  }, [data])
+  if (initial) return <LoadingBlock />
+  const e = data?.engine || {}
+  const dirty = e && (model !== e.model || conc !== e.concurrency || keep !== e.keepVideoDays)
+  const save = async (ev) => {
+    ev.preventDefault()
+    setSaving(true)
+    try {
+      await api('/settings', { method: 'PUT', body: { engineModel: model, engineConcurrency: conc, engineKeepVideoDays: keep } })
+      toast.success('บันทึกการตั้งค่าแล้ว')
+      reload()
+    } catch (err) {
+      toast.error(err.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <div className="grid gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_380px]">
+      <form onSubmit={save} className="flex flex-col gap-4">
+        <ErrorBanner error={error} onRetry={reload} />
+        <Field label="โมเดล Claude ที่ใช้อ่านเฟรมและสลิป" htmlFor="eng-model" hint="มีผลกับงานที่เริ่มประมวลผลหลังจากนี้ · ค่าใช้จ่ายต่อวอลเล็ท-วัน (≈300 ภาพ): Haiku ≈ ฿40 · Sonnet ≈ ฿130 · Opus ≈ ฿600">
+          <Select id="eng-model" value={model} onChange={(ev) => setModel(ev.target.value)} disabled={!can.admin} className="max-w-md">
+            {(e.models || []).map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+          </Select>
+        </Field>
+        <Field label="อ่านภาพพร้อมกัน" htmlFor="eng-conc" hint="จำนวนคำขอ Claude API ที่ส่งพร้อมกัน (1–8) · ถ้าเจอ 429 ให้ลดลง">
+          <Input id="eng-conc" type="number" min={1} max={8} value={conc} onChange={(ev) => setConc(Number(ev.target.value))} disabled={!can.admin} className="max-w-30" />
+        </Field>
+        <Field label="เก็บไฟล์วิดีโอไว้กี่วัน" htmlFor="eng-keep" hint="หลังประมวลผลเสร็จ ระบบเก็บเฉพาะเฟรมที่ใช้ตรวจ วิดีโอต้นฉบับถูกลบตามอายุนี้ (0 = ลบทันทีรอบถัดไป)">
+          <Input id="eng-keep" type="number" min={0} max={30} value={keep} onChange={(ev) => setKeep(Number(ev.target.value))} disabled={!can.admin} className="max-w-30" />
+        </Field>
+        {can.admin ? <Button type="submit" variant="primary" icon={Save} loading={saving} disabled={!dirty} className="w-fit">บันทึกการตั้งค่า</Button> : <p className="text-xs text-muted">เฉพาะผู้ดูแลระบบที่แก้ไขการตั้งค่าได้</p>}
+      </form>
+      <div className="rounded-2xl border border-line bg-surface-2 p-4 text-sm">
+        <p className="flex items-center gap-2 font-semibold text-fg"><Bot className="size-4 text-muted" /> สถานะบนเซิร์ฟเวอร์</p>
+        <dl className="mt-3 grid gap-2">
+          <div className="flex items-center justify-between"><dt className="text-muted">ANTHROPIC_API_KEY</dt><dd>{e.apiKey ? <Badge tone="good" icon={CircleCheck}>ตั้งค่าแล้ว</Badge> : <Badge tone="crit" icon={X}>ยังไม่ตั้ง</Badge>}</dd></div>
+          <div className="flex items-center justify-between"><dt className="text-muted">ffmpeg</dt><dd>{e.ffmpeg ? <Badge tone="good" icon={CircleCheck}>พร้อม</Badge> : <Badge tone="crit" icon={X}>ไม่พบ</Badge>}</dd></div>
+          <div className="flex items-center justify-between"><dt className="text-muted">ตรวจอัตโนมัติ</dt><dd>{e.enabled ? <Badge tone="good">เปิดใช้ได้</Badge> : <Badge tone="warn">ยังใช้ไม่ได้</Badge>}</dd></div>
+        </dl>
+        <p className="mt-3 text-xs text-muted">ตั้งค่าในไฟล์ .env ของเซิร์ฟเวอร์และติดตั้ง ffmpeg ตาม docs/DEPLOY.md</p>
+      </div>
+    </div>
+  )
+}
+
 export default function SettingsPage() {
   const [tab, setTab] = useState('sync')
   return (
@@ -371,11 +433,13 @@ export default function SettingsPage() {
             { value: 'sync', label: 'แหล่งข้อมูลและการซิงก์', icon: RefreshCw },
             { value: 'brands', label: 'แบรนด์', icon: Building2 },
             { value: 'rules', label: 'กฎการตรวจ', icon: ScrollText },
+            { value: 'engine', label: 'ตรวจอัตโนมัติ', icon: Bot },
           ]}
         />
         {tab === 'sync' && <SyncTab />}
         {tab === 'brands' && <BrandsTab />}
         {tab === 'rules' && <RulesTab />}
+        {tab === 'engine' && <EngineTab />}
       </Card>
     </div>
   )

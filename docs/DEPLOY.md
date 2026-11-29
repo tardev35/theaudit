@@ -117,6 +117,24 @@ install -o theaudit -g theaudit -m 600 /tmp/report.json /opt/theaudit/data/repor
 
 ปิดลิงก์ = ลบไฟล์นั้นทิ้ง (ไม่ต้อง restart)
 
+## ตรวจอัตโนมัติ (Audit Engine)
+
+ต้องมี 3 อย่างบนเซิร์ฟเวอร์ — `GET /api/meta` → `features.engine` เป็น true เมื่อพร้อม
+
+```bash
+apt install -y ffmpeg                                   # ตัดเฟรมวิดีโอ (ffmpeg + ffprobe บน PATH ของ service)
+grep ANTHROPIC_API_KEY /opt/theaudit/.env               # ต้องมี key (ใช้ร่วมกับการอ่านรูปทะเบียนบัญชี)
+sudo -u theaudit -H mkdir -p /opt/theaudit/data/jobs && chmod 700 /opt/theaudit/data/jobs
+# nginx: deploy/nginx-theaudit.center.conf มี location /api/engine/ (body 2g, proxy_request_buffering off) → nginx -t && systemctl reload nginx
+```
+
+- พื้นที่ดิสก์: วิดีโอ 100–150 MB + export หลายร้อย MB ต่องาน; ระบบลบวิดีโอตาม "เก็บไฟล์วิดีโอไว้กี่วัน" ในตั้งค่าระบบ (ค่าเริ่มต้น 3 วัน)
+  ไฟล์ export.zip ไม่ถูกลบอัตโนมัติ — ลบงานเก่าจากหน้างานเมื่อไม่ใช้แล้ว (`du -sh /opt/theaudit/data/jobs`)
+- **Cloudflare จำกัดขนาด body ต่อคำขอ** (ฟรี 100 MB, Pro 100 MB, Business 200 MB): วิดีโอส่วนใหญ่ผ่าน แต่ zip ทั้งกลุ่มมักเกิน
+  ทางแก้: export เฉพาะช่วงเวลาที่ต้องใช้ (วันเดียว) หรือตั้ง DNS record แยก (เช่น `up.theaudit.center` แบบ DNS only / ไม่ proxy) ชี้ตรงมา origin สำหรับหน้าอัปโหลด
+- โมเดล/จำนวนคำขอพร้อมกัน/วันเก็บวิดีโอ ตั้งที่ ตั้งค่าระบบ → ตรวจอัตโนมัติ (เก็บใน `settings`: `engine.model`, `engine.concurrency`, `engine.keepVideoDays`)
+- ค่าใช้จ่าย Claude API ≈ ฿130 ต่อวอลเล็ท-วัน ด้วย Sonnet 5.5 (≈300 ภาพ) — ตั้ง spend limit ที่ Anthropic Console
+
 ## Cloudflare
 
 - โซน theaudit.center ตั้ง SSL/TLS แบบ **Full** → Cloudflare ต่อมาที่ :443 (ต่างจากเว็บอื่นบนเครื่องที่เป็น Flexible ผ่าน :80)

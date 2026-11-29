@@ -13,6 +13,9 @@ import { importsRouter } from './routes/imports.js';
 import { auditRouter } from './routes/audit.js';
 import { rosterRouter } from './routes/roster.js';
 import { publicRouter } from './routes/public.js';
+import { engineRouter } from './routes/engine.js';
+import { checkTools, resumeOnBoot } from './engine/runner.js';
+import { cleanupOldVideos } from './engine/storage.js';
 import { importGoogleSheet, migrateRowKeys } from './importer.js';
 import { HttpError } from './http.js';
 
@@ -47,6 +50,7 @@ app.use('/api/reports', requireRole('viewer'), reportsRouter);
 app.use('/api/transactions', requireRole('viewer'), transactionsRouter);
 app.use('/api/roster', rosterRouter);
 app.use('/api/public', publicRouter); // no login — prepared, privacy-safe report files only
+app.use('/api/engine', requireRole('viewer'), engineRouter);
 app.use('/api', requireRole('viewer'), metaRouter);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'ไม่พบ API' }));
 
@@ -80,7 +84,22 @@ const server = app.listen(config.port, config.host, () => {
     if (!config.host) console.warn('[warn] ไม่ได้ตั้ง HOST — พอร์ตนี้เปิดทุก interface ควรตั้ง HOST=127.0.0.1 เมื่ออยู่หลัง reverse proxy');
     if (config.importToken && config.importToken.length < 32) console.warn('[warn] IMPORT_TOKEN สั้นเกินไป ควรยาวอย่างน้อย 32 ตัวอักษร');
   }
+  // Audit Engine: check ffmpeg, then resume queued jobs
+  checkTools().then((ok) => {
+    console.log(`[engine] ffmpeg ${ok ? 'ok' : 'not found'} · Claude API key ${config.anthropicApiKey ? 'set' : 'missing'}`);
+    resumeOnBoot();
+  });
 });
+
+// Videos are only needed until their frames exist — remove old ones (setting engine.keepVideoDays, default 3).
+const videoTimer = setInterval(() => {
+  try {
+    const n = cleanupOldVideos(Number(getSetting('engine.keepVideoDays', 3)));
+    if (n) console.log(`[engine] removed ${n} old video file(s)`);
+  } catch (e) {
+    console.error('[engine] cleanup failed:', e.message);
+  }
+}, 6 * 60 * 60_000);
 
 // ---------------------------------------------------------------- Google Sheet auto-sync
 const timer = setInterval(async () => {
@@ -103,6 +122,7 @@ const timer = setInterval(async () => {
 
 function shutdown() {
   clearInterval(timer);
+  clearInterval(videoTimer);
   server.close(() => {
     db.close();
     process.exit(0);

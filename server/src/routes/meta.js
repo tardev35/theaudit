@@ -8,13 +8,15 @@ import {
 } from '../importer.js';
 import { latestDate } from './stats.js';
 import { visionEnabled } from '../vision.js';
+import { engineStatus } from '../engine/runner.js';
+import { ENGINE_MODELS, engineConcurrency, engineModel } from '../engine/reader.js';
 
 export const metaRouter = Router();
 
 metaRouter.get('/meta', (req, res) => {
   const brands = db.prepare('SELECT * FROM brands WHERE active = 1 ORDER BY sort, code').all();
   const openCases = db.prepare("SELECT COUNT(*) AS n FROM transactions WHERE case_status IN ('open','checking')").get().n;
-  res.json({ user: req.user, brands, latestDate: latestDate(), openCases, features: { rosterImage: visionEnabled() } });
+  res.json({ user: req.user, brands, latestDate: latestDate(), openCases, features: { rosterImage: visionEnabled(), engine: engineStatus().enabled } });
 });
 
 // ---------------------------------------------------------------- settings
@@ -27,6 +29,13 @@ function settingsPayload() {
     lastSyncSummary: summary ? JSON.parse(summary) : null,
     lastSyncError: getSetting('last_sync_error'),
     importTokenConfigured: !!config.importToken,
+    engine: {
+      ...engineStatus(),
+      model: engineModel(),
+      models: Object.entries(ENGINE_MODELS).map(([value, label]) => ({ value, label })),
+      concurrency: engineConcurrency(),
+      keepVideoDays: Number(getSetting('engine.keepVideoDays', 3)),
+    },
   };
 }
 
@@ -44,7 +53,21 @@ metaRouter.put('/settings', requireRole('admin'), (req, res) => {
     if (!Number.isInteger(n) || n < 0 || n > 1440) throw new HttpError(400, 'ช่วงเวลาซิงก์ต้องเป็น 0–1440 นาที');
     setSetting('sync_interval_min', n);
   }
-  logActivity(req.user.username, 'settings.update', { gsheetUrl: b.gsheetUrl !== undefined, syncIntervalMin: b.syncIntervalMin });
+  if (b.engineModel !== undefined) {
+    if (!ENGINE_MODELS[b.engineModel]) throw new HttpError(400, 'โมเดลไม่ถูกต้อง');
+    setSetting('engine.model', b.engineModel);
+  }
+  if (b.engineConcurrency !== undefined) {
+    const n = Number(b.engineConcurrency);
+    if (!Number.isInteger(n) || n < 1 || n > 8) throw new HttpError(400, 'จำนวนภาพที่อ่านพร้อมกันต้องเป็น 1–8');
+    setSetting('engine.concurrency', n);
+  }
+  if (b.engineKeepVideoDays !== undefined) {
+    const n = Number(b.engineKeepVideoDays);
+    if (!Number.isInteger(n) || n < 0 || n > 30) throw new HttpError(400, 'จำนวนวันเก็บวิดีโอต้องเป็น 0–30');
+    setSetting('engine.keepVideoDays', n);
+  }
+  logActivity(req.user.username, 'settings.update', { gsheetUrl: b.gsheetUrl !== undefined, syncIntervalMin: b.syncIntervalMin, engineModel: b.engineModel, engineConcurrency: b.engineConcurrency, engineKeepVideoDays: b.engineKeepVideoDays });
   res.json(settingsPayload());
 });
 

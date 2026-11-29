@@ -9,8 +9,16 @@
 | 0 | Cowork (Claude in Chrome) | Google Sheet → ซิงก์เข้า theaudit | ✅ เสร็จ — ระบบออนไลน์ที่ https://theaudit.center |
 | 1 | Cowork เหมือนเดิมทุกอย่าง | **theaudit โดยตรงผ่าน Audit API** (เลิกเขียนชีท) | ▶ กำลังเริ่ม |
 | 2 | Cowork + อัปโหลดหลักฐานเข้า theaudit | theaudit + ไฟล์หลักฐานผูกกับแต่ละรายการ | รอ |
-| 3 | theaudit อ่านสลิปเอง (Claude API) | theaudit | รอ |
-| 4 | theaudit อ่านวิดีโอ Statement + จับคู่ตามกฎเอง — **แทน Cowork** | theaudit | รอ |
+| 3 | theaudit อ่านสลิปเอง (Claude API) | theaudit | ✅ 29 พ.ย. — อยู่ในเมนู "ตรวจอัตโนมัติ" (อ่านจาก Telegram export) |
+| 4 | theaudit อ่านวิดีโอ Statement + จับคู่ตามกฎเอง — **แทน Cowork** | theaudit | ✅ 29 พ.ย. — Audit Engine (`server/src/engine/`) ▶ เริ่มใช้จริง |
+
+### Audit Engine (เฟส 3+4) — สรุป 29 พ.ย. 2026
+
+- รอบทดลองนอกระบบ (SF 26/11, TDD 28/11): ผลตรงกับทีม 100% ของแถวที่ระบบตัดสิน, หาเจอในวิดีโอ 452–324/453–324 แถว, เหลือให้คน 3–4 แถว/แบรนด์-วัน
+- ย้ายเข้าระบบแล้ว: ฝ่าย TrueWallet → หน้าบ้าน → ตรวจอัตโนมัติ (สร้างงาน → PEDPRO ผ่าน Claude in Chrome → อัปโหลดวิดีโอ + Telegram zip → ประมวลผล → รีวิว → บันทึก)
+  ผลในระบบกับ TDD 28/11: 454 แถว ตรงกับทีม 451/453 ต่าง 0 ให้คน 3 ใช้เวลา ~6 นาที ≈ ฿134 (Sonnet 5.5)
+- ที่ยังต้องทำต่อ: PEDPRO ยังต้องให้ Claude in Chrome เก็บ (ไม่มี export) · Telegram export ทำมือ (ไอเดียบอทยังอยู่) · อัปโหลดผ่าน Cloudflare ติดขีดจำกัด 100 MB
+  (ดู docs/DEPLOY.md) · ค่าเวลา/เกณฑ์จับคู่ยังอยู่ในโค้ด (`match.js`) ไม่ได้อยู่ใน Rule Setting
 
 ## เฟส 1 — Cowork ตรวจเหมือนเดิม เปลี่ยนแค่ที่เก็บผล
 

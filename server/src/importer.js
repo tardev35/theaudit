@@ -369,7 +369,7 @@ function sideParam(value) {
   return side;
 }
 
-export function importAuditResults(body, { actor }) {
+export function importAuditResults(body, { actor, source = 'api' }) {
   const b = { ...(body || {}) };
   expandCompactRows(b);
   const side = sideParam(b.side);
@@ -395,8 +395,8 @@ export function importAuditResults(body, { actor }) {
   // หน้าบ้าน keeps the original 'BRAND|DATE[|SHIFT]' key so existing replace scopes stay valid.
   const scope = mode === 'replace' ? [side === 'back' ? 'back' : null, brand, b.date, shift].filter(Boolean).join('|') : false;
   const res = importTransactionsTable(rowsToTable(b.rows), {
-    name: String(b.sourceName || `API ${brand} ${b.date}${shift ? ` ${shift}` : ''}`).slice(0, 200),
-    source: 'api',
+    name: String(b.sourceName || `${source === 'engine' ? 'ตรวจอัตโนมัติ' : 'API'} ${brand} ${b.date}${shift ? ` ${shift}` : ''}`).slice(0, 200),
+    source,
     side,
     defaultBrand: brand,
     date: b.date,
@@ -409,8 +409,58 @@ export function importAuditResults(body, { actor }) {
     headerRow: 0,
   });
   const result = summarize([res], b.dryRun === true);
-  if (!result.dryRun) logActivity(actor, 'import', { source: 'api', brand, date: b.date, shift, mode, ...result.totals });
+  if (!result.dryRun) logActivity(actor, 'import', { source, brand, date: b.date, shift, mode, ...result.totals });
   return result;
+}
+
+/**
+ * POST /api/audit/pedpro — Claude in Chrome posts one wallet-day of PEDPRO's รายงานการเงิน (inflow + outflow),
+ * replacing what was stored for that (brand, date, wallet). `totals` (from the page footer) must match the rows.
+ */
+export function importPedproApi(body, { actor }) {
+  const b = body || {};
+  const resolveBrand = brandResolver();
+  const brand = resolveBrand(b.brand);
+  if (!brand) throw new HttpError(400, `ไม่รู้จักแบรนด์ "${b.brand ?? ''}"`);
+  if (!isDate(b.date)) throw new HttpError(400, 'date ต้องเป็นรูปแบบ YYYY-MM-DD');
+  const wallet = String(b.wallet ?? '').replace(/\D/g, '').slice(-4);
+  if (wallet.length !== 4) throw new HttpError(400, 'wallet ต้องมีเลขวอลเล็ทอย่างน้อย 4 ตัวท้าย เช่น "7351" หรือ "0958597351"');
+  const parseRows = (list, dir) => {
+    if (list == null) return [];
+    if (!Array.isArray(list)) throw new HttpError(400, `${dir === 'in' ? 'inflow' : 'outflow'} ต้องเป็น array`);
+    return list.map((row, i) => {
+      const r = Array.isArray(row) ? { t: row[0], username: row[1], amount: row[2], acct: row[3] } : row || {};
+      const tm = String(r.t ?? r.time ?? '').match(/(\d{1,2}):(\d{2})/);
+      if (!tm) throw new HttpError(400, `${dir}[${i}]: เวลาไม่ถูกต้อง (ต้องมี HH:MM)`);
+      const amount = Number(String(r.amount ?? '').replace(/[^0-9.]/g, ''));
+      if (!Number.isFinite(amount) || amount <= 0) throw new HttpError(400, `${dir}[${i}]: ยอดไม่ถูกต้อง`);
+      const username = cleanText(r.username ?? r.user);
+      let acct = cleanText(r.acct ?? r.customer_acct ?? r.account);
+      if (acct === '=' || acct === '') acct = username;
+      if (acct) acct = acct.replace(/^TRUEW\s*/i, '').replace(/\s*\n.*$/s, '').trim();
+      return { dir, t: `${tm[1].padStart(2, '0')}:${tm[2]}`, username, amount, acct: acct || null, note: cleanText(r.note) };
+    });
+  };
+  const rows = [...parseRows(b.inflow, 'in'), ...parseRows(b.outflow, 'out')];
+  if (!rows.length) throw new HttpError(400, 'ต้องมี inflow หรือ outflow อย่างน้อย 1 แถว');
+  const tot = b.totals || {};
+  const sum = (dir) => Math.round(rows.filter((r) => r.dir === dir).reduce((s, r) => s + r.amount, 0) * 100) / 100;
+  const cnt = (dir) => rows.filter((r) => r.dir === dir).length;
+  const check = (key, got, label) => {
+    if (tot[key] == null) return;
+    const want = Number(String(tot[key]).replace(/[^0-9.]/g, ''));
+    if (Number.isFinite(want) && Math.abs(want - got) > 0.005) throw new HttpError(400, `${label} ไม่ตรง: หน้าเว็บบอก ${want} แต่ส่งมา ${got} — เก็บให้ครบทุกหน้าแล้วส่งใหม่`);
+  };
+  check('inCount', cnt('in'), 'จำนวนเงินเข้า'); check('inSum', sum('in'), 'ยอดรวมเงินเข้า');
+  check('outCount', cnt('out'), 'จำนวนเงินออก'); check('outSum', sum('out'), 'ยอดรวมเงินออก');
+  const dirs = [...new Set(rows.map((r) => r.dir))];
+  db.transaction(() => {
+    for (const d of dirs) db.prepare('DELETE FROM pedpro_rows WHERE brand = ? AND pedpro_date = ? AND wallet = ? AND dir = ?').run(brand, b.date, wallet, d);
+    const ins = db.prepare('INSERT INTO pedpro_rows (brand, pedpro_date, wallet, dir, t, username, amount, customer_acct, note, actor) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    for (const r of rows) ins.run(brand, b.date, wallet, r.dir, r.t, r.username, r.amount, r.acct, r.note, actor);
+  })();
+  logActivity(actor, 'pedpro.import', { brand, date: b.date, wallet, in: cnt('in'), out: cnt('out'), inSum: sum('in'), outSum: sum('out') });
+  return { brand, date: b.date, wallet, in: { count: cnt('in'), sum: sum('in') }, out: { count: cnt('out'), sum: sum('out') } };
 }
 
 /** PUT /api/audit/accounts — Master Mapping (whitelist). mode 'replace' removes accounts not listed. */

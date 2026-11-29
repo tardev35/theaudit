@@ -1,0 +1,231 @@
+// Job runner: one job at a time, each step writes its progress to audit_jobs so the UI can poll.
+//   frames → read_frames → seams (re-extract where frames do not overlap) → recover (amounts hidden by the
+//   floating button) → slips → match → ready
+import fs from 'node:fs';
+import path from 'node:path';
+import { db, getSetting, logActivity } from '../db.js';
+import { HttpError } from '../http.js';
+import { absPath, addFile, clearDerived, ensureJobDir, fileOf, jobDir } from './storage.js';
+import { extractFrames, ffmpegAvailable, pickFrames, shrinkImage } from './video.js';
+import { engineConcurrency, engineEnabled, engineModel, readFrame, readSlip } from './reader.js';
+import { applyRecovered, stitch } from './stitch.js';
+import { extractTopic, inspectExport, pickTopic } from './telegram.js';
+import { matchJob } from './match.js';
+import { mapLimit, mins } from './text.js';
+
+let ffmpegOk = null;
+export async function checkTools() {
+  ffmpegOk = await ffmpegAvailable();
+  return ffmpegOk;
+}
+export const engineStatus = () => ({ enabled: engineEnabled() && ffmpegOk === true, apiKey: engineEnabled(), ffmpeg: ffmpegOk === true, model: engineModel() });
+
+const queue = [];
+let running = null;
+const cancelled = new Set();
+
+export const getJob = (id) => db.prepare('SELECT * FROM audit_jobs WHERE id = ?').get(id);
+const J = (s, fb = null) => { try { return s ? JSON.parse(s) : fb; } catch { return fb; } };
+export function jobView(job) {
+  if (!job) return null;
+  return { ...job, progress: J(job.progress), usage: J(job.usage), summary: J(job.summary), geometry: J(job.geometry) };
+}
+
+function setProgress(id, step, done, total, message) {
+  db.prepare("UPDATE audit_jobs SET step = ?, progress = ?, updated_at = datetime('now','localtime') WHERE id = ?")
+    .run(step, JSON.stringify({ step, done, total, message, at: new Date().toISOString() }), id);
+}
+const setStatus = (id, status, extra = {}) => {
+  const cols = Object.keys(extra);
+  db.prepare(`UPDATE audit_jobs SET status = ?${cols.map((c) => `, ${c} = @${c}`).join('')}, updated_at = datetime('now','localtime') WHERE id = @id`)
+    .run(status, { ...extra, id });
+};
+const checkCancel = (id) => { if (cancelled.has(id)) throw new HttpError(499, 'ยกเลิกแล้ว'); };
+
+export function enqueue(id) {
+  const job = getJob(id);
+  if (!job) throw new HttpError(404, 'ไม่พบงาน');
+  if (['queued', 'processing'].includes(job.status)) return;
+  if (!engineStatus().enabled) throw new HttpError(503, ffmpegOk ? 'ยังไม่ได้ตั้งค่า ANTHROPIC_API_KEY' : 'ไม่พบ ffmpeg บนเซิร์ฟเวอร์');
+  if (!fileOf(id, 'video')) throw new HttpError(400, 'ยังไม่ได้อัปโหลดวิดีโอ Statement');
+  if (!fileOf(id, 'export')) throw new HttpError(400, 'ยังไม่ได้อัปโหลด export ของ Telegram');
+  const pedpro = db.prepare('SELECT COUNT(*) AS n FROM pedpro_rows WHERE brand = ? AND pedpro_date = ? AND wallet = ?').get(job.brand, job.job_date, job.wallet).n;
+  if (!pedpro) throw new HttpError(400, 'ยังไม่มีข้อมูล PEDPRO ของวอลเล็ทนี้ — ให้ Claude in Chrome ส่งเข้า POST /api/audit/pedpro ก่อน');
+  cancelled.delete(id);
+  setStatus(id, 'queued', { error: null });
+  setProgress(id, 'queued', 0, 0, 'รอคิว');
+  queue.push(id);
+  pump();
+}
+
+export function cancel(id) {
+  const job = getJob(id);
+  if (!job) throw new HttpError(404, 'ไม่พบงาน');
+  const qi = queue.indexOf(id);
+  if (qi >= 0) { queue.splice(qi, 1); setStatus(id, 'cancelled'); return; }
+  if (job.status === 'processing') cancelled.add(id);
+}
+
+function pump() {
+  if (running != null || !queue.length) return;
+  running = queue.shift();
+  processJob(running).finally(() => { running = null; pump(); });
+}
+
+/** On boot: jobs left 'processing' by a restart fail (they can be re-run); queued ones start again. */
+export function resumeOnBoot() {
+  db.prepare("UPDATE audit_jobs SET status = 'failed', error = 'เซิร์ฟเวอร์รีสตาร์ทระหว่างประมวลผล — กดเริ่มใหม่ได้' WHERE status = 'processing'").run();
+  for (const r of db.prepare("SELECT id FROM audit_jobs WHERE status = 'queued' ORDER BY id").all()) queue.push(r.id);
+  pump();
+}
+
+const windowOf = (pedpro) => {
+  const ts = pedpro.map((p) => mins(p.t)).filter((t) => t != null);
+  if (!ts.length) return { fromMin: 0, toMin: 1439 };
+  return { fromMin: Math.max(0, Math.min(...ts) - 90), toMin: Math.min(1439, Math.max(...ts) + 90) };
+};
+
+async function processJob(id) {
+  const job = getJob(id);
+  if (!job) return;
+  const usage = { calls: 0, input_tokens: 0, output_tokens: 0 };
+  const model = engineModel();
+  const conc = engineConcurrency();
+  setStatus(id, 'processing', { model, error: null, usage: JSON.stringify(usage) });
+  const saveUsage = () => db.prepare('UPDATE audit_jobs SET usage = ? WHERE id = ?').run(JSON.stringify(usage), id);
+  try {
+    clearDerived(id);
+    const video = absPath(id, fileOf(id, 'video').path);
+    const zip = absPath(id, fileOf(id, 'export').path);
+    const pedproRows = db.prepare('SELECT * FROM pedpro_rows WHERE brand = ? AND pedpro_date = ? AND wallet = ? ORDER BY dir, t').all(job.brand, job.job_date, job.wallet);
+    const pedproIn = pedproRows.filter((r) => r.dir === 'in').map((r) => ({ t: r.t, username: r.username, amount: r.amount, acct: r.customer_acct }));
+    const pedproOut = pedproRows.filter((r) => r.dir === 'out').map((r) => ({ t: r.t, username: r.username, amount: r.amount, acct: r.customer_acct }));
+
+    // 1. frames
+    setProgress(id, 'frames', 0, 1, 'วิเคราะห์การเลื่อนของวิดีโอและตัดเฟรม');
+    const framesDir = ensureJobDir(id, 'frames');
+    const picked = await pickFrames(video, framesDir, J(job.geometry));
+    checkCancel(id);
+    const frameFiles = new Map(); // name -> file id
+    for (const p of picked.picks) frameFiles.set(p.name, addFile(id, 'frame', path.join('frames', p.name), { mediaType: 'image/jpeg', meta: { t: p.t } }));
+    db.prepare('UPDATE audit_jobs SET geometry = ? WHERE id = ?').run(JSON.stringify(picked.geometry), id);
+
+    // 2. read frames
+    const reads = [];
+    const readList = async (list, label) => {
+      let done = 0;
+      setProgress(id, 'read_frames', 0, list.length, label);
+      const out = await mapLimit(list, conc, async (p) => {
+        checkCancel(id);
+        const r = await readFrame(p.file, { usage, model });
+        done++;
+        if (done % 5 === 0 || done === list.length) { setProgress(id, 'read_frames', done, list.length, label); saveUsage(); }
+        return { name: p.name, t: p.t, rows: r?.rows || [], notList: r?.notList ?? r == null };
+      });
+      reads.push(...out);
+      return out;
+    };
+    await readList(picked.picks, `อ่านเฟรมวิดีโอ (${picked.picks.length} ภาพ)`);
+
+    // 3. seams: where neighbouring frames share no row, extract frames in between and read them
+    let st = stitch(reads);
+    for (let round = 0; round < 2 && (st.gaps.length || st.thin.length); round++) {
+      const times = [];
+      for (const g of st.gaps) if (g.prevT != null) for (const f of [0.25, 0.5, 0.75]) times.push(g.prevT + (g.t - g.prevT) * f);
+      for (const g of st.thin) times.push(g.t - 0.4, g.t + 0.4);
+      const have = new Set(reads.map((r) => Math.round(r.t * 10)));
+      const fresh = times.filter((t) => t >= 0 && !have.has(Math.round(t * 10)));
+      if (!fresh.length) break;
+      setProgress(id, 'seams', 0, fresh.length, `ปิดรอยต่อ ${st.gaps.length} จุด (ดึงเฟรมเพิ่ม ${fresh.length} ภาพ)`);
+      const extra = await extractFrames(video, ensureJobDir(id, 'extra'), fresh, picked.geometry, { prefix: `s${round}` });
+      for (const p of extra) frameFiles.set(p.name, addFile(id, 'frame_extra', path.join('extra', p.name), { mediaType: 'image/jpeg', meta: { t: p.t, why: 'seam' } }));
+      await readList(extra, `อ่านเฟรมรอยต่อ (${extra.length} ภาพ)`);
+      st = stitch(reads);
+    }
+
+    // 4. recover amounts hidden by the floating button: read frames 0.3 / 0.6 s around the row
+    const hidden = st.rows.filter((r) => r.amount == null && r.time && r.dir);
+    if (hidden.length) {
+      const times = hidden.flatMap((r) => [r.sec - 0.6, r.sec - 0.3, r.sec + 0.3, r.sec + 0.6]).filter((t) => t >= 0);
+      const have = new Set(reads.map((r) => Math.round(r.t * 10)));
+      const fresh = [...new Set(times.map((t) => Math.round(t * 10)))].filter((k) => !have.has(k)).map((k) => k / 10);
+      setProgress(id, 'recover', 0, fresh.length, `กู้ยอดที่ถูกปุ่มลอยบัง ${hidden.length} แถว (ดึงเฟรมเพิ่ม ${fresh.length} ภาพ)`);
+      const extra = await extractFrames(video, ensureJobDir(id, 'extra'), fresh, picked.geometry, { prefix: 'h' });
+      for (const p of extra) frameFiles.set(p.name, addFile(id, 'frame_extra', path.join('extra', p.name), { mediaType: 'image/jpeg', meta: { t: p.t, why: 'hidden' } }));
+      const rr = await readList(extra, `อ่านเฟรมกู้ยอด (${extra.length} ภาพ)`);
+      applyRecovered(st.rows, rr);
+    }
+    fs.writeFileSync(path.join(jobDir(id), 'reads.json'), JSON.stringify(reads), { mode: 0o600 });
+
+    // 5. slips from the Telegram export
+    setProgress(id, 'slips', 0, 1, 'แยกรูปสลิปของห้องแบรนด์จาก export');
+    const insp = await inspectExport(zip);
+    let topicId = job.telegram_topic != null && job.telegram_topic !== '' ? Number(job.telegram_topic) : null;
+    if (topicId == null) {
+      const nick = db.prepare('SELECT nickname, full_name FROM roster WHERE roster_date = ? AND brand = ?').all(job.job_date, job.brand).flatMap((r) => [r.nickname, r.full_name]);
+      const brand = db.prepare('SELECT code, aliases FROM brands WHERE code = ?').get(job.brand);
+      const pick = pickTopic(insp.topics, [brand?.code, ...(brand?.aliases || '').split(','), job.wallet, ...nick]);
+      if (pick.topicId == null) {
+        setStatus(id, 'created', { progress: JSON.stringify({ step: 'topic', needsTopic: true, candidates: pick.candidates, message: 'เลือกห้องของแบรนด์ใน export แล้วกดเริ่มใหม่' }) });
+        return;
+      }
+      topicId = pick.topicId;
+      db.prepare('UPDATE audit_jobs SET telegram_topic = ? WHERE id = ?').run(String(topicId), id);
+    }
+    const tg = await extractTopic(zip, insp, topicId, windowOf(pedproRows), ensureJobDir(id, 'slips'));
+    checkCancel(id);
+    const slipFiles = [];
+    for (const p of tg.photos) {
+      let rel = path.join('slips', p.file);
+      if (p.size > 3.5 * 1024 * 1024) { // Claude's per-image limit is 5 MB; camera photos can exceed it
+        const small = path.join('slips', p.file.replace(/\.\w+$/, '') + '.small.jpg');
+        await shrinkImage(absPath(id, rel), absPath(id, small));
+        rel = small;
+      }
+      slipFiles.push({ ...p, rel, fileId: addFile(id, 'slip', rel, { mediaType: 'image/jpeg', size: p.size, meta: { msgId: p.msgId, sent: p.sent, caption: p.caption } }) });
+    }
+    let done = 0;
+    setProgress(id, 'slips', 0, slipFiles.length, `อ่านสลิป (${slipFiles.length} รูป)`);
+    const slipReads = await mapLimit(slipFiles, conc, async (p) => {
+      checkCancel(id);
+      const r = await readSlip(absPath(id, p.rel), { usage, model });
+      done++;
+      if (done % 5 === 0 || done === slipFiles.length) { setProgress(id, 'slips', done, slipFiles.length, `อ่านสลิป (${slipFiles.length} รูป)`); saveUsage(); }
+      return { ...p, read: r };
+    });
+    const slips = [];
+    slipReads.forEach((p, i) => { for (const s of p.read?.slips || []) slips.push({ idx: i, msgId: p.msgId, sent: p.sent, fileId: p.fileId, ...s }); });
+    const requests = tg.requests.map((q, i) => ({ ...q, idx: i }));
+
+    // 6. match
+    setProgress(id, 'match', 0, 1, 'จับคู่ PEDPRO ↔ สลิป ↔ วิดีโอ');
+    const existing = db.prepare(`SELECT id, txn_at, txn_type, system_amount, username, channel, account_code, clip_amount, slip_amount, customer_name, result, result_label, detail, extra
+                                 FROM transactions WHERE brand = ? AND txn_date = ? AND side = ?`).all(job.brand, job.job_date, job.side)
+      .map((r) => ({ ...r, extra: J(r.extra, {}) }));
+    const result = matchJob({ wallet: job.wallet, pedproIn, pedproOut, video: st.rows, slips, requests, existing });
+
+    const writeAll = db.transaction(() => {
+      const insEv = db.prepare('INSERT INTO job_evidence (job_id, kind, seq, data, file_id, sec) VALUES (?, ?, ?, ?, ?, ?)');
+      for (const v of st.rows) insEv.run(id, 'video', v.vi, JSON.stringify({ dir: v.dir, name: v.name, time: v.time, amount: v.amount, obs: v.obs, frames: v.frames, recovered: v.recovered || null }), frameFiles.get(v.frames[0]) ?? null, v.sec);
+      slipReads.forEach((p, i) => insEv.run(id, 'slip', i, JSON.stringify({ msgId: p.msgId, sent: p.sent, caption: p.caption, read: p.read }), p.fileId, null));
+      requests.forEach((q) => insEv.run(id, 'request', q.idx, JSON.stringify(q), null, null));
+      const insRow = db.prepare('INSERT INTO job_rows (job_id, seq, kind, data, priv) VALUES (?, ?, ?, ?, ?)');
+      for (const r of result.rows) insRow.run(id, r.seq, r.kind, JSON.stringify(r.data), JSON.stringify(r.priv));
+      const summary = {
+        ...result.summary, sources: { ...result.sources, video: { ...result.sources.video, seconds: picked.info.duration, frames: reads.length, gaps: st.gaps.length, backwards: picked.tracking.backwards } },
+        extras: result.extras, telegram: { topic: topicId, photos: tg.photos.length, texts: tg.texts.length, missingPhotos: tg.missingPhotos },
+      };
+      db.prepare("UPDATE audit_jobs SET status = 'ready', step = 'ready', progress = ?, summary = ?, usage = ?, model = ?, error = NULL, updated_at = datetime('now','localtime') WHERE id = ?")
+        .run(JSON.stringify({ step: 'ready', done: 1, total: 1, message: 'พร้อมรีวิว' }), JSON.stringify(summary), JSON.stringify(usage), model, id);
+    });
+    writeAll();
+    logActivity(job.created_by, 'engine.ready', { job: id, brand: job.brand, date: job.job_date, wallet: job.wallet, rows: result.rows.length, must: result.summary.must, usage });
+  } catch (e) {
+    const msg = e instanceof HttpError ? e.message : `ประมวลผลไม่สำเร็จ: ${e.message}`;
+    if (e?.status !== 499) console.error(`[engine] job ${id} failed:`, e);
+    setStatus(id, e?.status === 499 ? 'cancelled' : 'failed', { error: msg, usage: JSON.stringify(usage) });
+    setProgress(id, 'failed', 0, 0, msg);
+  } finally {
+    cancelled.delete(id);
+  }
+}

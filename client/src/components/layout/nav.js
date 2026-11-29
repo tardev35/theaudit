@@ -2,6 +2,7 @@ import {
   ArrowDownToLine,
   ArrowUpFromLine,
   BookUser,
+  Bot,
   ChartColumn,
   FolderArchive,
   Headset,
@@ -91,6 +92,12 @@ const PAGE_META = [
     icon: Upload,
     title: 'TrueWallet หน้าบ้าน · นำเข้าข้อมูล',
     subtitle: 'Front-office TrueWallet · Import',
+  },
+  {
+    path: '/truewallet/front/engine',
+    icon: Bot,
+    title: 'TrueWallet หน้าบ้าน · ตรวจอัตโนมัติ',
+    subtitle: 'Front-office TrueWallet · Audit Engine',
   },
 ]
 

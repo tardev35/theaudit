@@ -1,6 +1,6 @@
 import { Suspense } from 'react'
 import { Link, NavLink, Outlet } from 'react-router-dom'
-import { ArrowDownToLine, ArrowUpFromLine, BookUser, ChevronRight, Upload, Wallet } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpFromLine, BookUser, Bot, ChevronRight, Upload, Wallet } from 'lucide-react'
 import { LoadingBlock, cx } from '../../components/ui/ui'
 import { useAuth } from '../../lib/auth'
 import { useFilters } from '../../lib/filters'
@@ -10,6 +10,7 @@ const TABS = [
   { path: 'withdraw', th: 'ถอน', en: 'Withdrawal', icon: ArrowUpFromLine },
   { path: 'register', th: 'ทะเบียนบัญชี', en: 'Register', icon: BookUser },
   { path: 'import', th: 'นำเข้าข้อมูล', en: 'Import', icon: Upload, role: 'write' },
+  { path: 'engine', th: 'ตรวจอัตโนมัติ', en: 'Audit Engine', icon: Bot },
 ]
 
 /** /truewallet/front/* — tab bar (route links, keeps brand/from/to) above the active tab. */

@@ -5,7 +5,7 @@ import { Router } from 'express';
 import { db, brandResolver } from '../db.js';
 import { requireRole } from '../auth.js';
 import { HttpError, listParam, intParam } from '../http.js';
-import { importAuditResults, importAccountsApi, importRulesApi, importRosterApi } from '../importer.js';
+import { importAuditResults, importAccountsApi, importRulesApi, importRosterApi, importPedproApi } from '../importer.js';
 import { TXN_SELECT, decorate } from './transactions.js';
 
 export const auditRouter = Router();
@@ -32,6 +32,20 @@ auditRouter.get('/results', requireRole('viewer'), (req, res) => {
     .all(params)
     .map(decorate);
   res.json({ brand, date: req.query.date, total: rows.length, rows });
+});
+
+/** PEDPRO รายงานการเงิน of one wallet-day (input of the Audit Engine). */
+auditRouter.post('/pedpro', requireRole('auditor'), (req, res) => {
+  res.json(importPedproApi(req.body, { actor: req.user.username }));
+});
+
+auditRouter.get('/pedpro', requireRole('viewer'), (req, res) => {
+  const brand = brandResolver()(req.query.brand);
+  if (!brand) throw new HttpError(400, 'ต้องระบุ brand');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || ''))) throw new HttpError(400, 'date ต้องเป็นรูปแบบ YYYY-MM-DD');
+  const rows = db.prepare(`SELECT wallet, dir, COUNT(*) AS count, ROUND(SUM(amount), 2) AS sum, MAX(received_at) AS received_at, MIN(t) AS first, MAX(t) AS last
+                           FROM pedpro_rows WHERE brand = ? AND pedpro_date = ? GROUP BY wallet, dir ORDER BY wallet, dir`).all(brand, req.query.date);
+  res.json({ brand, date: req.query.date, wallets: rows });
 });
 
 /** ทะเบียนบัญชีประจำวัน (replaces the sheet tab "Roster DD-MM"). */

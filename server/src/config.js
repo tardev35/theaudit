@@ -20,6 +20,10 @@ export const config = {
   // Claude API — reads roster screenshots in ทะเบียนบัญชี (feature is off when the key is empty).
   anthropicApiKey: process.env.ANTHROPIC_API_KEY || '',
   anthropicModel: process.env.ANTHROPIC_MODEL || 'claude-opus-5-5',
+  // Audit Engine: ffmpeg/ffprobe binaries (PATH by default; on Windows dev set FFMPEG_PATH to the .exe) and job storage.
+  ffmpegPath: process.env.FFMPEG_PATH || 'ffmpeg',
+  ffprobePath: process.env.FFPROBE_PATH || (process.env.FFMPEG_PATH ? process.env.FFMPEG_PATH.replace(/ffmpeg(\.exe)?$/i, 'ffprobe$1') : 'ffprobe'),
+  jobsDir: path.resolve(ROOT_DIR, process.env.JOBS_DIR || 'data/jobs'),
 };
 
 // The 16 brands of the organisation. Aliases map codes used in sheet tabs / brand columns.

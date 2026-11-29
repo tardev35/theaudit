@@ -143,6 +143,91 @@ CREATE TABLE IF NOT EXISTS roster (
   updated_at   TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 CREATE INDEX IF NOT EXISTS ix_roster_date ON roster(roster_date, side, brand);
+
+-- ---------------------------------------------------------------- Audit Engine (ตรวจอัตโนมัติ)
+-- PEDPRO "รายงานการเงิน" per wallet-day, posted by Claude in Chrome (POST /api/audit/pedpro). Replaced per (brand, date, wallet, dir).
+CREATE TABLE IF NOT EXISTS pedpro_rows (
+  id            INTEGER PRIMARY KEY,
+  brand         TEXT NOT NULL,
+  pedpro_date   TEXT NOT NULL,                -- YYYY-MM-DD
+  wallet        TEXT NOT NULL,                -- last 4 digits of the TrueWallet account
+  dir           TEXT NOT NULL CHECK (dir IN ('in','out')),
+  t             TEXT NOT NULL,                -- HH:MM (ฝาก: เวลาลูกค้าโอน · ถอน: เวลาถอนสำเร็จ)
+  username      TEXT,
+  amount        REAL NOT NULL,
+  customer_acct TEXT,                         -- บัญชีลูกค้า (TrueWallet number the money went to / came from)
+  note          TEXT,
+  received_at   TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  actor         TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_pedpro_key ON pedpro_rows(brand, pedpro_date, wallet, dir);
+
+-- One job = one brand-day-wallet: video + Telegram export in, reviewed rows out. Files live in data/jobs/<id>/.
+CREATE TABLE IF NOT EXISTS audit_jobs (
+  id             INTEGER PRIMARY KEY,
+  brand          TEXT NOT NULL,
+  job_date       TEXT NOT NULL,
+  side           TEXT NOT NULL DEFAULT 'front',
+  wallet         TEXT NOT NULL,               -- last 4 digits
+  account_code   TEXT,
+  shift          TEXT,
+  status         TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created','queued','processing','ready','confirmed','failed','cancelled')),
+  step           TEXT,
+  progress       TEXT,                        -- JSON {step, done, total, message}
+  telegram_topic TEXT,
+  geometry       TEXT,                        -- JSON crop geometry override
+  model          TEXT,
+  usage          TEXT,                        -- JSON {input_tokens, output_tokens, calls}
+  summary        TEXT,                        -- JSON summary of the result (same shape as the public report day)
+  error          TEXT,
+  created_by     TEXT,
+  created_at     TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  updated_at     TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  confirmed_at   TEXT,
+  confirmed_by   TEXT,
+  batch_id       INTEGER,
+  report_slug    TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_jobs_date ON audit_jobs(job_date, brand);
+
+CREATE TABLE IF NOT EXISTS job_files (
+  id         INTEGER PRIMARY KEY,
+  job_id     INTEGER NOT NULL REFERENCES audit_jobs(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL,                   -- video | export | frame | frame_extra | slip
+  path       TEXT NOT NULL,                   -- relative to the job directory
+  media_type TEXT,
+  size       INTEGER,
+  meta       TEXT,                            -- JSON (frame time, telegram message id/sent/caption, …)
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_job_files ON job_files(job_id, kind);
+
+-- Result rows awaiting review. data = the row as shown (masked); priv = fields needed to write transactions.
+CREATE TABLE IF NOT EXISTS job_rows (
+  id            INTEGER PRIMARY KEY,
+  job_id        INTEGER NOT NULL REFERENCES audit_jobs(id) ON DELETE CASCADE,
+  seq           INTEGER NOT NULL,
+  kind          TEXT NOT NULL,                -- ฝาก | ถอน | โอนทุน
+  data          TEXT NOT NULL,
+  priv          TEXT,
+  decision      TEXT CHECK (decision IN ('match','review','violation')),
+  decision_note TEXT,
+  decided_by    TEXT,
+  decided_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_job_rows ON job_rows(job_id, seq);
+
+-- What the engine read: stitched video rows, slips, request messages — the evidence a reviewer opens.
+CREATE TABLE IF NOT EXISTS job_evidence (
+  id      INTEGER PRIMARY KEY,
+  job_id  INTEGER NOT NULL REFERENCES audit_jobs(id) ON DELETE CASCADE,
+  kind    TEXT NOT NULL,                      -- video | slip | request
+  seq     INTEGER NOT NULL,
+  data    TEXT NOT NULL,
+  file_id INTEGER,
+  sec     REAL
+);
+CREATE INDEX IF NOT EXISTS ix_job_evidence ON job_evidence(job_id, kind, seq);
 `);
 
 // Additive migrations for databases created before a column existed.

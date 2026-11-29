@@ -329,3 +329,32 @@ Read-only pages shared by link, e.g. the automated-audit pilot sent to the team.
                       slip: { time, from4, ref4 } | null, video: { time, sec } | null,
                       result, label, check: 'must'|'info'|null, note, team: { result, label }, agree: 'yes'|'human'|'no' }] }] }
   ```
+
+## Audit Engine (`/api/engine`, viewer reads · auditor writes)
+
+One job = brand · date · wallet (last 4). Files live in `data/jobs/<id>/`; results are reviewed, then written to `transactions` through the
+normal Audit API import (`source = 'engine'`). Server modules: `server/src/engine/*` (video → reader → stitch → match → confirm).
+
+- `GET /status` → `{ enabled, apiKey, ffmpeg, model }`
+- `GET /jobs?brand&from&to&limit` → `{ rows: [job + pedpro + hasVideo + hasExport], engine }`
+- `POST /jobs { brand, date, wallet, account_code?, shift?, side? }` → job (409 when an active job for the same brand-day-wallet exists)
+- `GET /jobs/:id` → job `{ …, progress, usage, summary, files: { video, export }, pedpro: { in, out, receivedAt }, costThb, engine }`
+- `PATCH /jobs/:id { shift?, account_code?, geometry? }` · `DELETE /jobs/:id` (confirmed jobs: admin only; transactions stay)
+- `PUT /jobs/:id/video` / `PUT /jobs/:id/export?filename=` — raw body streamed to disk (1 GB / 1.5 GB cap). The export upload parses the zip at once and
+  returns `topics: { format, candidates: [{ id, photos, messages, score, samples }], auto }`; `POST /jobs/:id/topic { topic }` picks one.
+- `POST /jobs/:id/run` (needs video + export + PEDPRO rows + topic) · `POST /jobs/:id/cancel`
+  Status: `created → queued → processing → ready → confirmed` (`failed` / `cancelled`). `progress = { step, done, total, message }`,
+  steps `frames, read_frames, seams, recover, slips, match`.
+- `GET /jobs/:id/rows` → `{ rows: [{ id, seq, kind, time, done, amount, customer, acct4, slip, video, request, result, label, check, note, team, agree,
+  decision, decision_note, decided_by }], summary, status }` (`?full=1` adds `priv` for auditors)
+- `PATCH /jobs/:id/rows/:rowId { decision: 'match'|'review'|'violation'|null, note }`
+- `GET /jobs/:id/evidence?kind=video|slip|request` · `GET /jobs/:id/frames?sec=&span=` · `GET /jobs/:id/files/:fileId` (image, logged in)
+- `POST /jobs/:id/confirm { dryRun? }` → import result + `{ rows, reuse, newRows, pending, byResult }`. Rows that already exist for the brand-day
+  (PROMPT 1 / sheet) are re-sent with their own `txn_at/type/amount/username/channel`, so the existing row is updated (row_key kept).
+  Undecided `check = 'must'` rows become REVIEW with a case.
+- `POST /jobs/:id/share` → `{ slug, url }` writes a public report file (see Public reports) · `DELETE /jobs/:id/share`
+- Settings (`PUT /settings`, admin): `engineModel` (`claude-sonnet-5-5` default | `claude-opus-5-5` | `claude-haiku-5-5`), `engineConcurrency` 1–8,
+  `engineKeepVideoDays` 0–30. `GET /settings` returns them under `engine` with `models`.
+- `/meta.features.engine` is true when the API key is set and ffmpeg runs.
+
+PEDPRO input: `POST /api/audit/pedpro` and `GET /api/audit/pedpro?brand&date` — see docs/AUDIT-API.md §6.2.

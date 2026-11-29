@@ -126,3 +126,16 @@ docs/AUDIT-API.md คู่มือ Audit API สำหรับทีม audit
 - `npm install -w client <pkg>` เคย crash ด้วยบั๊ก npm workspace — ใส่ dep ใน package.json แล้วรัน `npm install` ที่ root แทน
 - Windows: หยุด `npm start`/`npm run dev` แล้ว process `node src/index.js` อาจค้างที่พอร์ต 4000 ให้ปิด process นั้นด้วย
 - CSV export ใส่ BOM เพื่อให้ Excel อ่านภาษาไทยถูก
+
+## Audit Engine (ตรวจอัตโนมัติ) — `server/src/engine/`
+
+- 1 งาน (`audit_jobs`) = แบรนด์-วัน-วอลเล็ท (4 ตัวท้าย) · ข้อมูลเข้า 3 อย่าง: `pedpro_rows` (Claude in Chrome ส่ง `POST /api/audit/pedpro` จากหน้ารายงานการเงิน
+  แยกตามบัญชี — เวลาถอน = **เวลาถอนสำเร็จ** ต่างจากหน้ารายการถอนเงินที่เป็นเวลาคิว), วิดีโอ Statement, zip ของ Telegram export
+- pipeline (`runner.js`, ทีละงาน): `video.js` วัดการเลื่อนด้วย worker แล้วเลือกเฟรมให้ทุกแถวถูกเห็น ≥2 ครั้ง → `reader.js` (Claude API อ่านเฟรม/สลิป,
+  โมเดลจาก setting `engine.model`) → `stitch.js` เย็บ + หา gap → ดึงเฟรมเพิ่มที่รอยต่อ + กู้ยอดที่ปุ่มลอยบัง (`extractFrames` รอบ ±0.3–0.6 วิ)
+  → `telegram.js` (zip สตรีม 2 รอบ, เลือก topic จากรหัสแบรนด์/ชื่อเล่น/เลขวอลเล็ท) → `match.js` **จับคู่ด้วยโค้ดเท่านั้น** (เวลา+ยอด+เบอร์ ชื่อเป็นตัวยืนยัน)
+- ผลไม่เข้า `transactions` จนกว่าคนจะกด "บันทึกผลเข้าระบบ" (`confirm.js` → `importAuditResults` source `engine`); แถว `check = must` ที่ไม่ตัดสิน = REVIEW + เคส;
+  แถวที่แบรนด์-วันนั้นมีอยู่แล้ว (PENDING จาก PROMPT 1 / ชีท) ถูกส่งกลับด้วย key เดิมเป๊ะเพื่อไม่สร้างซ้ำ
+- หน้างาน/รายงานแสดงข้อมูล mask แล้ว (ไม่มี username, ชื่อย่อ, เบอร์ 4 ตัวท้าย) — ส่วนที่ต้องใช้เขียน DB อยู่ใน `job_rows.priv`
+- ไฟล์อยู่ `data/jobs/<id>/` (700) วิดีโอถูกลบตาม `engine.keepVideoDays`; ต้องมี ffmpeg (`FFMPEG_PATH`) และ `ANTHROPIC_API_KEY`
+- ต้นทุนจริง (Sonnet 5.5, 29 พ.ย. 2026): ≈300 ภาพ/วอลเล็ท-วัน ≈ ฿130; อัปโหลดใหญ่ → nginx `location /api/engine/` ปิด buffering, body 2 GB
