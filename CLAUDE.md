@@ -42,13 +42,15 @@ server/src/
   routes/         transactions, stats (dashboard + reports), imports, users (+auth), meta (meta/settings/brands/accounts/rules/activity),
                   audit (Audit API ให้ Claude ของทีมเขียนผลตรวจลง DB โดยตรง — สัญญาอยู่ที่ docs/AUDIT-API.md),
                   roster (ทะเบียนบัญชีประจำวัน CRUD + copy + สรุป + นำเข้า: parse/file|table|image → preview → /import); Master Mapping CRUD อยู่ใน meta (admin)
+                  public (ไม่ต้องล็อกอิน: GET /api/public/reports/:slug อ่านไฟล์ data/reports/<slug>.json ที่เตรียมไว้ — ไม่ query DB)
 client/src/
   lib/            api.js (fetch wrapper, error ภาษาไทย, 401 → login), useApi.js (refetch โดยคงข้อมูลเดิมแบบจางลง),
                   auth.jsx (session + /api/meta), theme.jsx, filters.js (brand/from/to ใน URL), dates.js/format.js (วันที่ไทย, ตัวเลข)
   components/     ui/ (ปุ่ม การ์ด badge modal drawer…), layout/ (Sidebar, TopBar, BrandSelector, DateRangePicker, UserMenu),
                   txn/ (DataTable, columns, TxnDrawer + workflow เคส), charts/ (TrendChart, SegmentBar, StatusLegend)
   pages/          Dashboard, TrueWallet (หน้าบ้าน/หลังบ้าน + tabs), AuditPage (ฝาก/ถอน), Register (ทะเบียนบัญชี), Exceptions, Import, History, Reports,
-                  Users, Settings, Login, ComingSoon (การตลาด / ฝ่ายอื่น / ศูนย์หลักฐาน)
+                  Users, Settings, Login, ComingSoon (การตลาด / ฝ่ายอื่น / ศูนย์หลักฐาน),
+                  PublicReport (/r/:slug — รายงานสำหรับแชร์ ไม่มี AppShell ไม่ต้องล็อกอิน)
 docs/API.md       สัญญา API ระหว่าง client กับ server — แก้ endpoint เมื่อไหร่ต้องอัปเดตไฟล์นี้ด้วย
 docs/AUDIT-API.md คู่มือ Audit API สำหรับทีม audit/Claude (มีข้อความสั่งงานให้ copy) — ทีมใช้จริง เปลี่ยนสัญญาต้องเข้ากันได้ย้อนหลัง
 ```
@@ -109,6 +111,8 @@ docs/AUDIT-API.md คู่มือ Audit API สำหรับทีม audit
 - `IMPORT_TOKEN` ใช้ได้เฉพาะ `/api/audit/*` และ `/api/imports/*` ในนาม user `api` (สิทธิ์ auditor)
 - ข้อมูลมีชื่อลูกค้า/เบอร์โทร — อย่า log แถวข้อมูล, อย่า commit `data/`, `.env` หรือ `docs/prompt.md` (prompt จริงของ Cowork มี token — อยู่ใน .gitignore)
 - Master Mapping (whitelist) แก้ได้เฉพาะ admin ผ่าน UI; ทะเบียนบัญชีประจำวันแก้ได้ตั้งแต่ auditor
+- รายงานสาธารณะ (`data/reports/*.json`, หน้า `/r/:slug`) ใครมีลิงก์ก็เปิดได้: ไฟล์ต้อง**ไม่มี username** ชื่อลูกค้าแบบย่อ (`ชื่อ ส***`)
+  เบอร์/บัญชี 4 ตัวท้าย, slug ยาวสุ่ม, ไม่มี endpoint list — ห้ามทำ endpoint สาธารณะที่ดึงจาก DB
 
 ## Gotchas
 

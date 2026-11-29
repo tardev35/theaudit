@@ -103,6 +103,20 @@ curl -s https://theaudit.center/api/health
   `chown theaudit:theaudit data/audit.db && chmod 600 data/audit.db` → `systemctl start theaudit`
 - ควรคัดลอกไฟล์ใน `data/backups` ออกไปเก็บนอกเครื่องด้วย (เช่น rclone → Google Drive / S3)
 
+## รายงานสาธารณะ (/r/&lt;slug&gt;)
+
+หน้า `https://theaudit.center/r/<slug>` เปิดได้โดยไม่ต้องล็อกอิน อ่านไฟล์ `data/reports/<slug>.json` เท่านั้น
+(ไม่ได้ดึงจากฐานข้อมูล — รูปแบบไฟล์ดู docs/API.md หัวข้อ Public reports) ไฟล์ต้องไม่มี username / ชื่อเต็ม / เบอร์เต็ม
+
+```bash
+# คัดลอกไฟล์ขึ้นเครื่อง แล้ววางในโฟลเดอร์ data/reports ด้วยสิทธิ์ของ theaudit
+scp report.json root@<server>:/tmp/report.json
+mkdir -p /opt/theaudit/data/reports && chown theaudit:theaudit /opt/theaudit/data/reports && chmod 700 /opt/theaudit/data/reports
+install -o theaudit -g theaudit -m 600 /tmp/report.json /opt/theaudit/data/reports/<slug>.json && rm /tmp/report.json
+```
+
+ปิดลิงก์ = ลบไฟล์นั้นทิ้ง (ไม่ต้อง restart)
+
 ## Cloudflare
 
 - โซน theaudit.center ตั้ง SSL/TLS แบบ **Full** → Cloudflare ต่อมาที่ :443 (ต่างจากเว็บอื่นบนเครื่องที่เป็น Flexible ผ่าน :80)

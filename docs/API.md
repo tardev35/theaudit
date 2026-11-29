@@ -307,3 +307,25 @@ Two-phase audit per shift: during the day Claude checks PEDPRO + Telegram slips 
   and `groups.pending`. Order: violation > review > pending > pass.
 - New transaction field `slip_ref` (เลขอ้างอิงสลิป; field aliases `slip_ref`, `เลขอ้างอิง`, `หมายเลขอ้างอิง`) + derived `slip_ref_count`.
   Not part of the row identity. The UI should flag `slip_ref_count > 1` as "สลิปซ้ำ" (one slip claimed for several withdrawals).
+
+## Public reports (no login)
+
+Read-only pages shared by link, e.g. the automated-audit pilot sent to the team. Client route: `/r/:slug`.
+
+- `GET /api/public/reports/:slug` → the prepared JSON file `<data dir>/reports/<slug>.json` (404 `ไม่พบรายงาน` otherwise).
+  Slug: `^[a-z0-9][a-z0-9-]{11,79}$` — use a long random one (e.g. `tw-pilot-<18 hex>`); there is no listing endpoint.
+  Headers: `X-Robots-Tag: noindex, nofollow`, `Cache-Control: no-store`; the SPA route `/r/*` is also served with `X-Robots-Tag`.
+- The server never builds these from the DB. Files are written by scripts and copied to the server, and must already be
+  privacy-safe: **no username**, customer names masked as TrueMoney shows them (`ชื่อ ส***`), phone/account numbers as last 4 digits.
+- Shape (used by `client/src/pages/PublicReport.jsx`):
+  ```
+  { title, generatedAt, privacy, method: [{ step, detail }],
+    days: [{ key, brand, date, wallet: { last4, nickname, shift }, pedproNote,
+             sources: { pedpro: { in: { count, sum }, out: { count, sum } }, video: { in: { count }, out: { count }, seconds, frames },
+                        slips: { read, unclear, photos }, requests },
+             summary: { rows, match, review, violation, must, info, agree, human, disagree, foundInVideo, videoRows },
+             findings: [string], extras: [{ kind, time, amount, acct4, note, check? }],
+             rows: [{ kind: 'ฝาก'|'ถอน'|'โอนทุน', time, done?, amount, customer, acct4, pedpro,
+                      slip: { time, from4, ref4 } | null, video: { time, sec } | null,
+                      result, label, check: 'must'|'info'|null, note, team: { result, label }, agree: 'yes'|'human'|'no' }] }] }
+  ```

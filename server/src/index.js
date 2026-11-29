@@ -12,6 +12,7 @@ import { transactionsRouter } from './routes/transactions.js';
 import { importsRouter } from './routes/imports.js';
 import { auditRouter } from './routes/audit.js';
 import { rosterRouter } from './routes/roster.js';
+import { publicRouter } from './routes/public.js';
 import { importGoogleSheet, migrateRowKeys } from './importer.js';
 import { HttpError } from './http.js';
 
@@ -45,13 +46,18 @@ app.use('/api/stats', requireRole('viewer'), statsRouter);
 app.use('/api/reports', requireRole('viewer'), reportsRouter);
 app.use('/api/transactions', requireRole('viewer'), transactionsRouter);
 app.use('/api/roster', rosterRouter);
+app.use('/api/public', publicRouter); // no login — prepared, privacy-safe report files only
 app.use('/api', requireRole('viewer'), metaRouter);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'ไม่พบ API' }));
 
 // Production: serve the built React app.
 if (fs.existsSync(path.join(config.clientDist, 'index.html'))) {
   app.use(express.static(config.clientDist, { index: false, maxAge: '1h' }));
-  app.get('/{*splat}', (_req, res) => res.sendFile(path.join(config.clientDist, 'index.html')));
+  app.get('/{*splat}', (req, res) => {
+    // public report pages (/r/<slug>) are shared by link only — keep them out of search engines
+    if (req.path.startsWith('/r/')) res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.sendFile(path.join(config.clientDist, 'index.html'));
+  });
 }
 
 // eslint-disable-next-line no-unused-vars

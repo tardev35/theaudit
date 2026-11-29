@@ -21,6 +21,7 @@ const SettingsPage = lazy(() => import('./pages/Settings'))
 const TrueWalletHome = lazy(() => import('./pages/truewallet/TrueWalletHome'))
 const FrontLayout = lazy(() => import('./pages/truewallet/FrontLayout'))
 const RegisterPage = lazy(() => import('./pages/truewallet/Register'))
+const PublicReport = lazy(() => import('./pages/PublicReport'))
 
 function FullScreen({ children }) {
   return <div className="flex min-h-dvh items-center justify-center bg-page p-6">{children}</div>
@@ -81,6 +82,8 @@ export default function App() {
             <Suspense fallback={<FullScreen><LoadingBlock /></FullScreen>}>
               <Routes>
                 <Route path="/login" element={<LoginPage />} />
+                {/* Shared read-only report: no login, no AppShell */}
+                <Route path="/r/:slug" element={<PublicReport />} />
                 <Route
                   element={
                     <RequireAuth>
