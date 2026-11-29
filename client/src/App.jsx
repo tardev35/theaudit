@@ -24,6 +24,7 @@ const RegisterPage = lazy(() => import('./pages/truewallet/Register'))
 const PublicReport = lazy(() => import('./pages/PublicReport'))
 const EngineJobs = lazy(() => import('./pages/truewallet/engine/EngineJobs'))
 const EngineJob = lazy(() => import('./pages/truewallet/engine/EngineJob'))
+const Manual = lazy(() => import('./pages/Manual'))
 
 function FullScreen({ children }) {
   return <div className="flex min-h-dvh items-center justify-center bg-page p-6">{children}</div>
@@ -175,6 +176,7 @@ export default function App() {
                     }
                   />
                   <Route path="settings" element={<SettingsPage />} />
+                  <Route path="manual" element={<Manual />} />
                   <Route path="*" element={<NotFound />} />
                 </Route>
               </Routes>

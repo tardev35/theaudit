@@ -50,10 +50,39 @@ export function stitch(frames) {
       } else master.push({ ...seq[i], obs: 1 });
     }
   }
+  // A missed seam (the reader transcribed the same rows differently in two frames) appends a second copy of a
+  // run of rows. Collapse any later run of ≥3 rows that repeats an earlier run (same time + amount + direction).
+  const repeats = dedupeRepeats(master);
   const rows = master.map((r, i) => ({ vi: i, ...r, t: mins(r.time), sec: Math.min(...r.secs) }));
   let timeOrderBreaks = 0;
   for (let i = 1; i < rows.length; i++) if (rows[i].t != null && rows[i - 1].t != null && rows[i].t < rows[i - 1].t) timeOrderBreaks++;
-  return { rows, gaps, thin, incomplete: rows.filter((r) => r.t == null || r.amount == null || !r.dir), timeOrderBreaks };
+  return { rows, gaps, thin, repeats, incomplete: rows.filter((r) => r.t == null || r.amount == null || !r.dir), timeOrderBreaks };
+}
+
+const sig = (r) => (r.time && r.amount != null ? `${r.dir || '?'}|${r.time}|${r.amount}` : null);
+function dedupeRepeats(master, { minRun = 3, window = 60 } = {}) {
+  let removed = 0;
+  for (let j = 1; j < master.length; j++) {
+    const s0 = sig(master[j]);
+    if (!s0) continue;
+    for (let i = Math.max(0, j - window); i < j; i++) {
+      if (sig(master[i]) !== s0) continue;
+      let k = 0;
+      while (j + k < master.length && i + k < j && sig(master[i + k]) && sig(master[i + k]) === sig(master[j + k])) k++;
+      if (k >= minRun) {
+        for (let m = 0; m < k; m++) { // keep the earlier copy; merge what the later one saw
+          const a = master[i + m], b = master[j + m];
+          a.obs += b.obs; a.frames.push(...b.frames); a.secs.push(...b.secs);
+          for (const key of ['name', 'label']) if (a[key] == null && b[key] != null) a[key] = b[key];
+        }
+        master.splice(j, k);
+        removed += k;
+        j--;
+        break;
+      }
+    }
+  }
+  return removed;
 }
 
 /**

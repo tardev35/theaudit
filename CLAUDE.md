@@ -138,4 +138,4 @@ docs/AUDIT-API.md คู่มือ Audit API สำหรับทีม audit
   แถวที่แบรนด์-วันนั้นมีอยู่แล้ว (PENDING จาก PROMPT 1 / ชีท) ถูกส่งกลับด้วย key เดิมเป๊ะเพื่อไม่สร้างซ้ำ
 - หน้างาน/รายงานแสดงข้อมูล mask แล้ว (ไม่มี username, ชื่อย่อ, เบอร์ 4 ตัวท้าย) — ส่วนที่ต้องใช้เขียน DB อยู่ใน `job_rows.priv`
 - ไฟล์อยู่ `data/jobs/<id>/` (700) วิดีโอถูกลบตาม `engine.keepVideoDays`; ต้องมี ffmpeg (`FFMPEG_PATH`) และ `ANTHROPIC_API_KEY`
-- ต้นทุนจริง (Sonnet 5.5, 29 พ.ย. 2026): ≈300 ภาพ/วอลเล็ท-วัน ≈ ฿130; อัปโหลดใหญ่ → nginx `location /api/engine/` ปิด buffering, body 2 GB
+- ต้นทุนจริง (29 พ.ย. 2026, ≈300 ภาพ/วอลเล็ท-วัน): Haiku 5.5 ≈ ฿7 (ค่าเริ่มต้น; ผลเท่า Sonnet หลังเพิ่ม dedupeRepeats ใน stitch) · Sonnet ≈ ฿90; อัปโหลดใหญ่ → แบ่งชิ้น 48 MB (Cloudflare 100 MB) + nginx `location /api/engine/` ปิด buffering

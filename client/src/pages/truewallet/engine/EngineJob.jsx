@@ -2,10 +2,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
-  ArrowLeft, Bot, Check, ClipboardCopy, Database, ExternalLink, FileArchive, Film, Hourglass, Link2, Play, Receipt, Save, Share2, Square, Trash2, TriangleAlert, Upload, X,
+  ArrowLeft, Bot, Check, ClipboardCopy, ClipboardPaste, Database, ExternalLink, FileArchive, Film, Hourglass, Link2, Play, Receipt, Save, Share2, Square, Trash2, TriangleAlert, Upload, X,
 } from 'lucide-react'
 import { ConfirmDialog, Drawer, Modal } from '../../../components/ui/overlay'
-import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, Field, LoadingBlock, Select, Textarea, cx } from '../../../components/ui/ui'
+import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, Field, Input, LoadingBlock, Select, Textarea, cx } from '../../../components/ui/ui'
 import { BrandTag, ResultBadge } from '../../../components/ui/badges'
 import ReportView, { DECISION, KIND_ICON, baht } from '../../../components/report/ReportView'
 import { api } from '../../../lib/api'
@@ -75,6 +75,67 @@ function PromptModal({ open, onClose, job }) {
   )
 }
 
+// A copied PEDPRO table row: "28/11/2026 17:29<TAB>0962174826<TAB>−750.00<TAB>โอนมือ<TAB>TRUEW 0962174826" (tabs or spaces)
+const PEDPRO_LINE = /(\d{1,2}\/\d{1,2}\/\d{4})\s+(\d{1,2}:\d{2})\s+(\S+)\s+([−\-+]?\s?[\d,]+(?:\.\d{1,2})?)\s+(\S+)\s*(?:TRUEW\s*)?([0-9A-Za-z\- ]{4,})?/
+function parsePedproPaste(text) {
+  const rows = []
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const m = line.match(PEDPRO_LINE)
+    if (!m) continue
+    const amount = Number(m[4].replace(/[^0-9.]/g, ''))
+    if (!Number.isFinite(amount) || !amount) continue
+    rows.push([m[2].padStart(5, '0'), m[3], amount, (m[6] || '').trim().split(/\s{2,}/)[0] || m[3]])
+  }
+  return rows
+}
+
+/** Fallback when nobody has Claude in Chrome: copy the PEDPRO table page by page and paste it here. */
+function PedproPasteModal({ open, onClose, job, onDone }) {
+  const toast = useToast()
+  const [inText, setInText] = useState('')
+  const [outText, setOutText] = useState('')
+  const [inCount, setInCount] = useState('')
+  const [outCount, setOutCount] = useState('')
+  const [saving, setSaving] = useState(false)
+  const inflow = useMemo(() => parsePedproPaste(inText), [inText])
+  const outflow = useMemo(() => parsePedproPaste(outText), [outText])
+  const sum = (rows) => rows.reduce((s, r) => s + r[2], 0)
+  const submit = async () => {
+    setSaving(true)
+    try {
+      const totals = {}
+      if (inCount) totals.inCount = Number(inCount)
+      if (outCount) totals.outCount = Number(outCount)
+      const r = await api('/audit/pedpro', { method: 'POST', body: { brand: job.brand, date: job.job_date, wallet: job.wallet, inflow, outflow, totals } })
+      toast.success(`บันทึกข้อมูล PEDPRO แล้ว · เข้า ${fmtInt(r.in.count)} · ออก ${fmtInt(r.out.count)}`)
+      onDone()
+    } catch (e) {
+      toast.error(e.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+  const box = (label, text, setText, rows, count, setCount) => (
+    <div className="grid gap-2">
+      <Field label={label} hint={`อ่านได้ ${fmtInt(rows.length)} แถว · รวม ${baht(sum(rows))}`}>
+        <Textarea rows={7} value={text} onChange={(e) => setText(e.target.value)} placeholder={'วางได้หลายครั้ง (หน้าละครั้ง) เช่น\n28/11/2026 17:29\t0962174826\t−750.00\tโอนมือ\tTRUEW 0962174826'} className="font-mono text-xs" />
+      </Field>
+      <Field label="“ทั้งหมด N รายการ” ที่หน้าเว็บบอก" hint="ใส่เพื่อให้ระบบเช็คว่าวางครบทุกหน้า">
+        <Input type="number" min={0} value={count} onChange={(e) => setCount(e.target.value)} className="max-w-30" />
+      </Field>
+    </div>
+  )
+  return (
+    <Modal open={open} onClose={onClose} title="วางข้อมูลจากหน้ารายงานการเงิน PEDPRO" description="เปิด รายงาน → รายงานการเงิน → คลิกบัญชี TRUEW → ตั้งต่อหน้า 50 → ลากคลุมตารางแล้วคัดลอก มาวางทีละหน้าจนครบ" size="xl"
+      footer={<><Button variant="ghost" onClick={onClose}>ยกเลิก</Button><Button variant="primary" icon={Save} onClick={submit} loading={saving} disabled={!inflow.length && !outflow.length}>บันทึกข้อมูล PEDPRO</Button></>}>
+      <div className="grid gap-5 md:grid-cols-2">
+        {box('แท็บ เงินเข้า', inText, setInText, inflow, inCount, setInCount)}
+        {box('แท็บ เงินออก', outText, setOutText, outflow, outCount, setOutCount)}
+      </div>
+    </Modal>
+  )
+}
+
 /** Evidence + decision for one row. */
 function RowDrawer({ job, row, slipFiles, onClose, onSaved, canWrite }) {
   const toast = useToast()
@@ -123,7 +184,7 @@ function RowDrawer({ job, row, slipFiles, onClose, onSaved, canWrite }) {
                 <div className="flex gap-3 overflow-x-auto pb-2">
                   {frames.data.frames.map((f) => (
                     <figure key={f.id} className="shrink-0">
-                      <img src={`/api/engine/jobs/${job.id}/files/${f.id}`} alt={`เฟรมวินาทีที่ ${f.t}`} className="h-[420px] w-auto rounded-lg border border-line" loading="lazy" />
+                      <img src={`/api/engine/jobs/${job.id}/files/${f.id}`} alt={`เฟรมวินาทีที่ ${f.t}`} className="h-105 w-auto rounded-lg border border-line" loading="lazy" />
                       <figcaption className="mt-1 text-center text-[11px] text-muted">{f.t} วิ{f.kind === 'frame_extra' ? ' · เฟรมเพิ่ม' : ''}</figcaption>
                     </figure>
                   ))}
@@ -135,7 +196,7 @@ function RowDrawer({ job, row, slipFiles, onClose, onSaved, canWrite }) {
           </section>
           <section>
             <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-fg"><Receipt className="size-4 text-accent-ink" />สลิป {row.slip ? `· ${row.slip.time || ''} · จาก *${row.slip.from4 || '?'}${row.slip.ref4 ? ` · อ้างอิง …${row.slip.ref4}` : ''}` : '· ไม่มีสลิปที่ตรง'}</h3>
-            {slipFile ? <img src={`/api/engine/jobs/${job.id}/files/${slipFile}`} alt="สลิป" className="max-h-[520px] rounded-lg border border-line" loading="lazy" /> : row.slip ? <p className="text-sm text-muted">ไม่พบไฟล์สลิป</p> : null}
+            {slipFile ? <img src={`/api/engine/jobs/${job.id}/files/${slipFile}`} alt="สลิป" className="max-h-130 rounded-lg border border-line" loading="lazy" /> : row.slip ? <p className="text-sm text-muted">ไม่พบไฟล์สลิป</p> : null}
             {row.request && <p className="mt-2 text-xs text-muted">ข้อความขอถอนในกลุ่มเวลา {row.request.time}</p>}
           </section>
         </div>
@@ -169,6 +230,7 @@ export default function EngineJob() {
   const slips$ = useApi(ready ? `/engine/jobs/${id}/evidence?kind=slip` : null)
   const [selected, setSelected] = useState(null)
   const [promptOpen, setPromptOpen] = useState(false)
+  const [pasteOpen, setPasteOpen] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [preview, setPreview] = useState(null)
   const [acting, setActing] = useState(false)
@@ -271,7 +333,10 @@ export default function EngineJob() {
               ) : (
                 <p className="text-xs text-muted">ยังไม่มีข้อมูล — ให้ Claude in Chrome เก็บจากหน้ารายงานการเงินแล้วส่งเข้า API ด้วยคำสั่งด้านล่าง</p>
               )}
-              <Button size="sm" icon={ClipboardCopy} onClick={() => setPromptOpen(true)}>คำสั่งให้ Claude in Chrome</Button>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" icon={ClipboardCopy} onClick={() => setPromptOpen(true)}>คำสั่งให้ Claude in Chrome</Button>
+                <Button size="sm" variant="ghost" icon={ClipboardPaste} onClick={() => setPasteOpen(true)} disabled={!can.write || busy}>วางตารางเอง</Button>
+              </div>
             </div>
             <UploadBox icon={Film} title="วิดีโอ Statement" hint="คลิปที่พนักงานอัดหน้ารายการโอน/รับของวอลเล็ทนี้ (mp4/mov, ไม่เกิน 1 GB)" accept="video/*,.mp4,.mov" current={job.files?.video} onUpload={upload('video')} disabled={!can.write || busy} />
             <UploadBox icon={FileArchive} title="Export ของ Telegram (zip)" hint="Telegram Desktop → Export chat history ของกลุ่มสลิป ติ๊ก Photos (JSON หรือ HTML) → บีบอัดทั้งโฟลเดอร์เป็น zip" accept=".zip,application/zip" current={job.files?.export} onUpload={upload('export')} disabled={!can.write || busy} />
@@ -297,6 +362,7 @@ export default function EngineJob() {
 
       {selected && <RowDrawer job={job} row={selected} slipFiles={slipFiles} canWrite={can.write} onClose={() => setSelected(null)} onSaved={(r) => { setSelected(r); rows$.mutate((d) => ({ ...d, rows: d.rows.map((x) => (x.id === r.id ? r : x)) })) }} />}
       <PromptModal open={promptOpen} onClose={() => setPromptOpen(false)} job={job} />
+      <PedproPasteModal open={pasteOpen} onClose={() => setPasteOpen(false)} job={job} onDone={() => { setPasteOpen(false); job$.reload() }} />
       <ConfirmDialog open={confirmOpen} onClose={() => setConfirmOpen(false)} onConfirm={doConfirm} busy={acting} tone="primary" title="บันทึกผลเข้าระบบ" confirmLabel="บันทึกผล"
         message={preview ? `จะบันทึก ${fmtInt(preview.rows)} รายการของ ${job.brand} ${fmtDate(job.job_date)} — อัปเดตรายการเดิม ${fmtInt(preview.reuse)} · เพิ่มใหม่ ${fmtInt(preview.newRows)} · ผล: MATCH ${fmtInt(preview.byResult?.MATCH || 0)} / REVIEW ${fmtInt(preview.byResult?.REVIEW || 0)} / VIOLATION ${fmtInt(preview.byResult?.VIOLATION || 0)}${preview.pending ? ` · ${fmtInt(preview.pending)} รายการยังไม่ได้ตัดสิน จะถูกบันทึกเป็น REVIEW และเปิดเคส` : ''}${preview.sheets?.[0]?.errors?.length ? ` · ข้อผิดพลาด ${preview.sheets[0].errors.length} แถว` : ''}` : ''} />
       <ConfirmDialog open={deleteOpen} onClose={() => setDeleteOpen(false)} busy={acting} title="ลบงานตรวจนี้" confirmLabel="ลบงาน"

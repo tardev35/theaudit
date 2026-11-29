@@ -393,7 +393,7 @@ function EngineTab() {
     <div className="grid gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_380px]">
       <form onSubmit={save} className="flex flex-col gap-4">
         <ErrorBanner error={error} onRetry={reload} />
-        <Field label="โมเดล Claude ที่ใช้อ่านเฟรมและสลิป" htmlFor="eng-model" hint="มีผลกับงานที่เริ่มประมวลผลหลังจากนี้ · ค่าใช้จ่ายต่อวอลเล็ท-วัน (≈300 ภาพ): Haiku ≈ ฿40 · Sonnet ≈ ฿130 · Opus ≈ ฿600">
+        <Field label="โมเดล Claude ที่ใช้อ่านเฟรมและสลิป" htmlFor="eng-model" hint="มีผลกับงานที่เริ่มประมวลผลหลังจากนี้ · ค่าใช้จ่ายต่อวอลเล็ท-วัน (≈300 ภาพ, ราคา Anthropic พ.ย. 2026): Haiku ≈ ฿5 · Sonnet ≈ ฿90 · Opus ≈ ฿180">
           <Select id="eng-model" value={model} onChange={(ev) => setModel(ev.target.value)} disabled={!can.admin} className="max-w-md">
             {(e.models || []).map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
           </Select>

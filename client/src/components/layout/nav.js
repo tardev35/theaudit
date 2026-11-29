@@ -1,6 +1,7 @@
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
+  BookOpen,
   BookUser,
   Bot,
   ChartColumn,
@@ -62,6 +63,7 @@ export const NAV_GROUPS = [
     { path: '/evidence', th: 'ศูนย์หลักฐาน', en: 'Evidence Center', icon: FolderArchive },
   ],
   [
+    { path: '/manual', th: 'คู่มือใช้งาน', en: 'User guide', icon: BookOpen, title: 'คู่มือใช้งาน', subtitle: 'User guide · วิธีใช้ระบบและการตรวจอัตโนมัติ' },
     { path: '/users', th: 'บัญชีและสิทธิ์ผู้ใช้งาน', en: 'User & Permission', icon: Users, role: 'admin' },
     { path: '/settings', th: 'ตั้งค่าระบบ', en: 'System Settings', icon: Settings },
   ],

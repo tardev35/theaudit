@@ -133,7 +133,7 @@ sudo -u theaudit -H mkdir -p /opt/theaudit/data/jobs && chmod 700 /opt/theaudit/
 - **Cloudflare จำกัดขนาด body ต่อคำขอ** (ฟรี 100 MB, Pro 100 MB, Business 200 MB): วิดีโอส่วนใหญ่ผ่าน แต่ zip ทั้งกลุ่มมักเกิน
   ทางแก้: export เฉพาะช่วงเวลาที่ต้องใช้ (วันเดียว) หรือตั้ง DNS record แยก (เช่น `up.theaudit.center` แบบ DNS only / ไม่ proxy) ชี้ตรงมา origin สำหรับหน้าอัปโหลด
 - โมเดล/จำนวนคำขอพร้อมกัน/วันเก็บวิดีโอ ตั้งที่ ตั้งค่าระบบ → ตรวจอัตโนมัติ (เก็บใน `settings`: `engine.model`, `engine.concurrency`, `engine.keepVideoDays`)
-- ค่าใช้จ่าย Claude API ≈ ฿130 ต่อวอลเล็ท-วัน ด้วย Sonnet 5.5 (≈300 ภาพ) — ตั้ง spend limit ที่ Anthropic Console
+- ค่าใช้จ่าย Claude API ต่อวอลเล็ท-วัน (≈300 ภาพ, ราคา พ.ย. 2026): Haiku 5.5 ≈ ฿7 (ค่าเริ่มต้น ผลเท่า Sonnet ในการทดสอบ) · Sonnet ≈ ฿90 · Opus ≈ ฿180 — ตั้ง spend limit ที่ Anthropic Console
 
 ## Cloudflare
 

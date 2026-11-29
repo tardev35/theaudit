@@ -353,7 +353,7 @@ normal Audit API import (`source = 'engine'`). Server modules: `server/src/engin
   (PROMPT 1 / sheet) are re-sent with their own `txn_at/type/amount/username/channel`, so the existing row is updated (row_key kept).
   Undecided `check = 'must'` rows become REVIEW with a case.
 - `POST /jobs/:id/share` → `{ slug, url }` writes a public report file (see Public reports) · `DELETE /jobs/:id/share`
-- Settings (`PUT /settings`, admin): `engineModel` (`claude-sonnet-5-5` default | `claude-opus-5-5` | `claude-haiku-5-5`), `engineConcurrency` 1–8,
+- Settings (`PUT /settings`, admin): `engineModel` (`claude-haiku-5-5` default | `claude-sonnet-5-5` | `claude-opus-5-5`), `engineConcurrency` 1–8,
   `engineKeepVideoDays` 0–30. `GET /settings` returns them under `engine` with `models`.
 - `/meta.features.engine` is true when the API key is set and ffmpeg runs.
 

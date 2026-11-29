@@ -7,11 +7,11 @@ import { getSetting } from '../db.js';
 import { HttpError } from '../http.js';
 
 export const ENGINE_MODELS = {
-  'claude-sonnet-5-5': 'Sonnet 5.5 — แนะนำ (แม่นพอ ค่าใช้จ่ายต่ำ)',
-  'claude-opus-5-5': 'Opus 5.5 — แม่นที่สุด (แพงกว่า ~5 เท่า)',
-  'claude-haiku-5-5': 'Haiku 5.5 — ประหยัดที่สุด (ลองก่อนใช้จริง)',
+  'claude-haiku-5-5': 'Haiku 5.5 — ถูกที่สุด (≈ ฿5 ต่อวอลเล็ท-วัน)',
+  'claude-sonnet-5-5': 'Sonnet 5.5 — สมดุล (≈ ฿90 ต่อวอลเล็ท-วัน)',
+  'claude-opus-5-5': 'Opus 5.5 — แม่นที่สุด (≈ ฿180 ต่อวอลเล็ท-วัน)',
 };
-export const engineModel = () => (ENGINE_MODELS[getSetting('engine.model')] ? getSetting('engine.model') : 'claude-sonnet-5-5');
+export const engineModel = () => (ENGINE_MODELS[getSetting('engine.model')] ? getSetting('engine.model') : 'claude-haiku-5-5');
 export const engineConcurrency = () => Math.min(8, Math.max(1, Number(getSetting('engine.concurrency', 4)) || 4));
 export const engineEnabled = () => !!config.anthropicApiKey;
 
@@ -184,10 +184,10 @@ export async function readSlip(file, { usage, model = engineModel() } = {}) {
   };
 }
 
-/** Rough cost in THB for the usage block (list prices, Nov 2026; shown as an estimate only). */
+/** Rough cost in THB for the usage block (Anthropic list prices per 1M tokens, Nov 2026: Opus 5.5 $4/$20, Sonnet 5.5 $2/$10, Haiku 5.5 $0.10/$0.50). */
 export function estimateCostThb(usage, model) {
   if (!usage) return null;
-  const perM = { 'claude-opus-5-5': [15, 75], 'claude-sonnet-5-5': [3, 15], 'claude-haiku-5-5': [1, 5] }[model] || [3, 15];
+  const perM = { 'claude-opus-5-5': [4, 20], 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5] }[model] || [2, 10];
   const usd = ((usage.input_tokens || 0) * perM[0] + (usage.output_tokens || 0) * perM[1]) / 1e6;
   return Math.round(usd * 36 * 100) / 100;
 }
