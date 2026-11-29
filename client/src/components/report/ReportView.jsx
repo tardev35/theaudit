@@ -290,6 +290,9 @@ export default function ReportView({ day, mode = 'public', onRowClick, onExtraCl
             ['สลิปที่อ่าน', `${fmtInt(src.slips?.read)} ใบ${src.slips?.photos != null ? ` (จาก ${fmtInt(src.slips.photos)} รูป)` : ''}`],
             ['จากวอลเล็ทนี้', src.slips?.thisWallet != null ? `${fmtInt(src.slips.thisWallet)} ใบ` : '–'],
             ['ข้อความขอถอน', `${fmtInt(src.requests)} รายการ`],
+            ...(src.slips?.exportCut
+              ? [['ไฟล์ export จบที่', src.slips.missingByExport ? `${src.slips.exportCut} ⚠ มี ${fmtInt(src.slips.missingByExport)} รายการหลังจากนั้นที่ไม่มีสลิป — export ใหม่แล้วอัปโหลดซ้ำ` : src.slips.exportCut]]
+              : []),
           ]} />
         </div>
         {day.pedproNote && <p className="border-t border-line px-5 py-3 text-xs text-muted">{day.pedproNote}</p>}

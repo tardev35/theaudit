@@ -16,12 +16,16 @@ const clipSec = (v) => (v?.sec != null ? Math.floor(v.sec) : null);
  *  requests: [{ idx, msgId, sent, name, phone, amount }]
  *  existing: transactions of the brand-day already in theaudit [{ id, txn_at, txn_type, system_amount, username, channel, customer_name, result, result_label, detail, extra }]
  */
-export function matchJob({ wallet, pedproIn = [], pedproOut = [], video = [], slips = [], requests = [], existing = [] }) {
+export function matchJob({ wallet, pedproIn = [], pedproOut = [], video = [], slips = [], requests = [], existing = [], exportCut = null }) {
   const W4 = String(wallet);
   const vIn = video.filter((r) => r.dir === 'in'), vOut = video.filter((r) => r.dir === 'out');
   const lastVideo = Math.max(-1, ...video.map((v) => v.t ?? -1));
   const lastVideoTxt = lastVideo >= 0 ? fmtMins(lastVideo) : null;
   const afterClip = (t) => lastVideo >= 0 && t != null && t > lastVideo;
+  // exportCut = 'HH:MM' of the last message in the Telegram export when it was made on the job day (null = covers the whole day)
+  const exportMin = exportCut ? mins(exportCut) : null;
+  const afterExport = (t) => exportMin != null && t != null && t > exportMin;
+  let missingByExport = 0;
 
   // the same slip posted twice (a chat screenshot of it, a re-post) carries the same reference: keep the first copy only
   const seenRef = new Set();
@@ -91,8 +95,16 @@ export function matchJob({ wallet, pedproIn = [], pedproOut = [], video = [], sl
     else if (w.slip && !otherWallet && !w.video) { label = 'ไม่พบในคลิป'; note = afterClip(w.t) ? `มีสลิปตรง แต่คลิปหยุดอัดที่ ${lastVideoTxt} ก่อนรายการนี้ ให้คนดูใน statement` : 'มีสลิปตรง แต่หาในวิดีโอไม่เจอ ให้คนดูคลิป'; }
     else if (otherWallet && w.video) { label = 'สลิปวอลเล็ทอื่น'; note = `สลิปโอนจากวอลเล็ท *${w.slip.sender4} แต่พบเงินออกจากวอลเล็ทนี้ในคลิป`; }
     else if (otherWallet && !w.video) { label = 'สลิปวอลเล็ทอื่น'; note = `PEDPRO ว่าจ่ายจากวอลเล็ทนี้ แต่สลิปโอนจากวอลเล็ท *${w.slip.sender4} และไม่พบในคลิป`; }
-    else if (!w.slip && w.video) { label = 'ไม่มีสลิป'; note = 'พบเงินออกในวิดีโอ แต่ไม่มีสลิปในกลุ่ม'; }
-    else { label = 'ไม่พบหลักฐาน'; note = afterClip(w.t) ? `ไม่มีสลิป และคลิปหยุดอัดที่ ${lastVideoTxt} ก่อนรายการนี้` : 'ไม่มีสลิปในกลุ่ม และไม่พบเงินออกในวิดีโอ'; }
+    else if (!w.slip && w.video) {
+      label = 'ไม่มีสลิป';
+      note = afterExport(w.t) ? `พบเงินออกในวิดีโอ แต่ไฟล์ Telegram export จบที่ ${exportCut} ก่อนรายการนี้ — export ใหม่แล้วอัปโหลดซ้ำ` : 'พบเงินออกในวิดีโอ แต่ไม่มีสลิปในกลุ่ม';
+    } else {
+      label = 'ไม่พบหลักฐาน';
+      note = afterExport(w.t)
+        ? `ไฟล์ Telegram export จบที่ ${exportCut} ก่อนรายการนี้ (export ใหม่แล้วอัปโหลดซ้ำ)${afterClip(w.t) ? ` และคลิปหยุดอัดที่ ${lastVideoTxt}` : ' และไม่พบเงินออกในวิดีโอ'}`
+        : afterClip(w.t) ? `ไม่มีสลิป และคลิปหยุดอัดที่ ${lastVideoTxt} ก่อนรายการนี้` : 'ไม่มีสลิปในกลุ่ม และไม่พบเงินออกในวิดีโอ';
+    }
+    if (!w.slip && afterExport(w.t)) missingByExport++;
     const team = teamOf(w.txn);
     rows.push({
       kind: 'ถอน',
@@ -236,11 +248,12 @@ export function matchJob({ wallet, pedproIn = [], pedproOut = [], video = [], sl
     must: count((r) => r.check === 'must') + extras.filter((e) => e.check === 'must').length, info: count((r) => r.check === 'info'),
     agree: count((r) => r.agree === 'yes'), human: count((r) => r.agree === 'human'), disagree: count((r) => r.agree === 'no'), found: count((r) => r.agree === 'found'),
     scope: 0, compared: count((r) => !!r.team), lastVideo: lastVideoTxt, foundInVideo: count((r) => r.video), videoRows: video.length,
+    exportCut, missingByExport,
   };
   const sources = {
     pedpro: { in: { count: pedproIn.length, sum: sum(pedproIn) }, out: { count: pedproOut.length, sum: sum(pedproOut) } },
     video: { in: { count: vIn.length, sum: sum(vIn) }, out: { count: vOut.length, sum: sum(vOut) } },
-    slips: { read: slips.length, thisWallet: slips.filter((s) => last4(s.sender_phone) === W4).length },
+    slips: { read: slips.length, thisWallet: slips.filter((s) => last4(s.sender_phone) === W4).length, exportCut, missingByExport },
     requests: requests.length,
   };
   return { rows, extras, summary, sources };

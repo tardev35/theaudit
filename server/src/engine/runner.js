@@ -202,7 +202,11 @@ async function processJob(id) {
     const existing = db.prepare(`SELECT id, txn_at, txn_type, system_amount, username, channel, account_code, clip_amount, slip_amount, customer_name, result, result_label, detail, extra
                                  FROM transactions WHERE brand = ? AND txn_date = ? AND side = ?`).all(job.brand, job.job_date, job.side)
       .map((r) => ({ ...r, extra: J(r.extra, {}) }));
-    const result = matchJob({ wallet: job.wallet, pedproIn, pedproOut, video: st.rows, slips, requests, existing });
+    // when the export was made before the day's last transaction, slips after that moment cannot be in the file
+    const exportLast = insp.topics.reduce((m, t) => (t.last && (!m || t.last > m) ? t.last : m), null);
+    const exportCut = exportLast && String(exportLast).slice(0, 10) === job.job_date ? String(exportLast).slice(11, 16)
+      : exportLast && String(exportLast).slice(0, 10) < job.job_date ? '00:00' : null;
+    const result = matchJob({ wallet: job.wallet, pedproIn, pedproOut, video: st.rows, slips, requests, existing, exportCut });
 
     const writeAll = db.transaction(() => {
       const insEv = db.prepare('INSERT INTO job_evidence (job_id, kind, seq, data, file_id, sec) VALUES (?, ?, ?, ?, ?, ?)');
@@ -213,7 +217,7 @@ async function processJob(id) {
       for (const r of result.rows) insRow.run(id, r.seq, r.kind, JSON.stringify(r.data), JSON.stringify(r.priv));
       const summary = {
         ...result.summary, sources: { ...result.sources, video: { ...result.sources.video, seconds: picked.info.duration, frames: reads.length, gaps: st.gaps.length, backwards: picked.tracking.backwards } },
-        extras: result.extras, telegram: { topic: topicId, photos: tg.photos.length, texts: tg.texts.length, missingPhotos: tg.missingPhotos },
+        extras: result.extras, telegram: { topic: topicId, photos: tg.photos.length, texts: tg.texts.length, missingPhotos: tg.missingPhotos, lastMessage: exportLast },
       };
       db.prepare("UPDATE audit_jobs SET status = 'ready', step = 'ready', progress = ?, summary = ?, usage = ?, model = ?, error = NULL, updated_at = datetime('now','localtime') WHERE id = ?")
         .run(JSON.stringify({ step: 'ready', done: 1, total: 1, message: 'พร้อมรีวิว' }), JSON.stringify(summary), JSON.stringify(usage), model, id);
