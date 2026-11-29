@@ -180,6 +180,9 @@ export function RowsTable({ rows, compact, mode = 'public', onRowClick, selected
                   <span className="inline-flex items-center gap-1.5">
                     <KindIcon className={cx('size-3.5', r.kind === 'ฝาก' ? 'text-good-ink' : 'text-crit-ink')} aria-hidden />
                     {r.kind}
+                    {r.brand && day.brand && r.brand !== day.brand && (
+                      <span className="rounded bg-accent-soft px-1 text-[10px] font-bold text-accent-ink" title={`PEDPRO รายงานรายการนี้ใต้แบรนด์ ${r.brand}`}>{r.brand}</span>
+                    )}
                   </span>
                 </td>
                 <td className="px-3 py-2 text-right font-medium whitespace-nowrap tabular-nums">{fmtAmount(r.amount)}</td>
@@ -280,7 +283,7 @@ export default function ReportView({ day, mode = 'public', onRowClick, onExtraCl
           <div className="mx-5 mb-3 flex flex-col gap-1.5 rounded-xl border border-crit/30 bg-crit-soft px-4 py-3 text-sm text-fg">
             {s.pedproInMissing && (
               <p className="flex items-start gap-2"><TriangleAlert className="mt-0.5 size-4 shrink-0 text-crit-ink" />
-                <span><b>ยังไม่มีข้อมูลเงินเข้าจาก PEDPRO</b> แต่วิดีโอมีเงินเข้า {fmtInt(src.video?.in?.count)} แถว — แท็บ "เงินเข้า" ของรายงานการเงินยังไม่ถูกส่งมา ทุกรายการฝากจึงตกเป็นงานคน ให้ส่ง PEDPRO ใหม่ให้ครบทั้งเงินเข้าและเงินออก แล้วประมวลผลใหม่</span>
+                <span><b>ยังไม่มีข้อมูลเงินเข้าจาก PEDPRO</b> แต่วิดีโอมีเงินเข้า {fmtInt(src.video?.in?.count)} แถว ทุกรายการฝากจึงตกเป็นงานคน — ถ้าวอลเล็ทนี้รับฝากที่<b>แบรนด์อื่น</b> ให้เก็บรายงานการเงินของแบรนด์นั้น (บัญชีเดียวกัน วันเดียวกัน) ส่งเข้ามาด้วย ระบบรวมทุกแบรนด์ของวอลเล็ทให้เอง แล้วกดประมวลผลใหม่</span>
               </p>
             )}
             {src.slips?.missingByExport > 0 && (

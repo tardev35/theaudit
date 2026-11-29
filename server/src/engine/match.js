@@ -41,8 +41,8 @@ export function matchJob({ wallet, pedproIn = [], pedproOut = [], video = [], sl
 
   // existing rows (from PROMPT 1 / sheet): names, queue time and the team's verdict, if any
   const ex = existing.map((r) => ({ ...r, t: minsSec(String(r.txn_at).slice(11)), name: r.customer_name || r.extra?.['ชื่อ'] || null, used: false }));
-  const takeExisting = (type, username, amount, t, lo, hi) => {
-    const c = ex.filter((r) => !r.used && r.txn_type === type && r.username === username && amtEq(r.system_amount, amount))
+  const takeExisting = (type, username, amount, t, lo, hi, brand = null) => {
+    const c = ex.filter((r) => !r.used && r.txn_type === type && r.username === username && amtEq(r.system_amount, amount) && (!brand || !r.brand || r.brand === brand))
       .map((r) => ({ r, dt: t - r.t })).filter((x) => x.dt >= lo && x.dt <= hi).sort((a, b) => Math.abs(a.dt) - Math.abs(b.dt))[0];
     if (!c) return null;
     c.r.used = true;
@@ -53,8 +53,8 @@ export function matchJob({ wallet, pedproIn = [], pedproOut = [], video = [], sl
   // ---------------------------------------------------------------- withdrawals (this wallet's outflows)
   const wd = pedproOut.map((p, i) => {
     const t = mins(p.t);
-    const txn = takeExisting('ถอน', p.username, p.amount, t, -2, 90); // success time is after the queue time
-    return { i, t, amount: p.amount, username: p.username, acct: p.acct || (isPhone(p.username) ? p.username : null), name: txn?.name || null, txn };
+    const txn = takeExisting('ถอน', p.username, p.amount, t, -2, 90, p.brand); // success time is after the queue time
+    return { i, t, amount: p.amount, username: p.username, acct: p.acct || (isPhone(p.username) ? p.username : null), name: txn?.name || null, txn, brand: p.brand || null };
   });
   for (const w of wd) {
     const req = R.filter((q) => !q.used && amtEq(q.amount, w.amount) && (q.phone === w.acct || q.phone === w.username || nameSim(q.name, w.name) === 2))
@@ -109,7 +109,7 @@ export function matchJob({ wallet, pedproIn = [], pedproOut = [], video = [], sl
     rows.push({
       kind: 'ถอน',
       data: {
-        kind: 'ถอน', time: w.txn ? hhmm(String(w.txn.txn_at).slice(11)) : fmtMins(w.t), done: fmtMins(w.t), amount: w.amount,
+        kind: 'ถอน', brand: w.brand, time: w.txn ? hhmm(String(w.txn.txn_at).slice(11)) : fmtMins(w.t), done: fmtMins(w.t), amount: w.amount,
         customer: maskName(w.name), acct4: last4(w.acct), pedpro: true,
         slip: w.slip ? { time: (String(w.slip.slip_datetime || '').match(/\d{1,2}:\d{2}(:\d{2})?/) || [null])[0], from4: w.slip.sender4, ref4: last4(w.slip.ref), idx: w.slip.idx } : null,
         video: w.video ? { time: w.video.time, sec: clipSec(w.video), vi: w.video.vi, recovered: !!w.video.recovered } : null,
@@ -117,7 +117,7 @@ export function matchJob({ wallet, pedproIn = [], pedproOut = [], video = [], sl
         result, label, check, note, team,
       },
       priv: {
-        username: w.username, acct: w.acct, name: w.name,
+        username: w.username, acct: w.acct, name: w.name, brand: w.brand,
         txn: w.txn ? { txn_at: w.txn.txn_at, txn_type: w.txn.txn_type, system_amount: w.txn.system_amount, username: w.txn.username, channel: w.txn.channel, account_code: w.txn.account_code } : null,
         slip_amount: w.slip?.amount ?? null, slip_ref: w.slip?.ref ?? null,
         slip_info: w.slip ? `${(String(w.slip.slip_datetime || '').match(/\d{1,2}:\d{2}(:\d{2})?/) || [''])[0]} *${w.slip.sender4 || '????'} → ${w.slip.recipient_name || ''}`.trim() : null,
@@ -129,8 +129,8 @@ export function matchJob({ wallet, pedproIn = [], pedproOut = [], video = [], sl
   // ---------------------------------------------------------------- deposits
   const dep = pedproIn.map((p, i) => {
     const t = mins(p.t);
-    const txn = takeExisting('ฝาก', p.username, p.amount, t, -1, 1);
-    return { i, t, amount: p.amount, username: p.username, acct: p.acct || (isPhone(p.username) ? p.username : null), name: txn?.name || null, txn };
+    const txn = takeExisting('ฝาก', p.username, p.amount, t, -1, 1, p.brand);
+    return { i, t, amount: p.amount, username: p.username, acct: p.acct || (isPhone(p.username) ? p.username : null), name: txn?.name || null, txn, brand: p.brand || null };
   });
   const pairs = [];
   for (const d of dep) for (const v of vIn) {
@@ -167,12 +167,12 @@ export function matchJob({ wallet, pedproIn = [], pedproOut = [], video = [], sl
     rows.push({
       kind: 'ฝาก',
       data: {
-        kind: 'ฝาก', time: fmtMins(d.t), amount: d.amount, customer: maskName(d.name) ?? d.video?.name ?? null, acct4: last4(d.acct), pedpro: true, slip: null,
+        kind: 'ฝาก', brand: d.brand, time: fmtMins(d.t), amount: d.amount, customer: maskName(d.name) ?? d.video?.name ?? null, acct4: last4(d.acct), pedpro: true, slip: null,
         video: d.video ? { time: d.video.time, sec: clipSec(d.video), vi: d.video.vi, recovered: !!d.video.recovered } : null,
         result, label, check, note, team: teamOf(d.txn),
       },
       priv: {
-        username: d.username, acct: d.acct, name: d.name,
+        username: d.username, acct: d.acct, name: d.name, brand: d.brand,
         txn: d.txn ? { txn_at: d.txn.txn_at, txn_type: d.txn.txn_type, system_amount: d.txn.system_amount, username: d.txn.username, channel: d.txn.channel, account_code: d.txn.account_code } : null,
         clip_amount: d.video?.amount ?? null,
       },

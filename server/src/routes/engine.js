@@ -22,10 +22,15 @@ function mustJob(id) {
   if (!job) throw new HttpError(404, 'ไม่พบงานตรวจ');
   return job;
 }
+/** PEDPRO rows of this wallet-day across every brand (deposits may be reported under another brand than the withdrawals). */
 function pedproOf(job) {
-  const rows = db.prepare('SELECT dir, COUNT(*) AS count, ROUND(SUM(amount), 2) AS sum, MAX(received_at) AS received_at FROM pedpro_rows WHERE brand = ? AND pedpro_date = ? AND wallet = ? GROUP BY dir').all(job.brand, job.job_date, job.wallet);
-  const by = Object.fromEntries(rows.map((r) => [r.dir, r]));
-  return { in: by.in ? { count: by.in.count, sum: by.in.sum } : null, out: by.out ? { count: by.out.count, sum: by.out.sum } : null, receivedAt: rows.map((r) => r.received_at).sort().at(-1) || null };
+  const rows = db.prepare('SELECT brand, dir, COUNT(*) AS count, ROUND(SUM(amount), 2) AS sum, MAX(received_at) AS received_at FROM pedpro_rows WHERE pedpro_date = ? AND wallet = ? GROUP BY brand, dir').all(job.job_date, job.wallet);
+  const tot = (dir) => { const rs = rows.filter((r) => r.dir === dir); return rs.length ? { count: rs.reduce((s, r) => s + r.count, 0), sum: Math.round(rs.reduce((s, r) => s + r.sum, 0) * 100) / 100 } : null; };
+  const brands = [...new Set(rows.map((r) => r.brand))].sort((a, b) => (a === job.brand ? -1 : b === job.brand ? 1 : a.localeCompare(b)));
+  return {
+    in: tot('in'), out: tot('out'), receivedAt: rows.map((r) => r.received_at).sort().at(-1) || null,
+    byBrand: brands.map((b) => ({ brand: b, in: rows.find((r) => r.brand === b && r.dir === 'in')?.count || 0, out: rows.find((r) => r.brand === b && r.dir === 'out')?.count || 0 })),
+  };
 }
 function fullView(job) {
   const v = jobView(job);

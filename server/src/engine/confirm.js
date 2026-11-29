@@ -29,6 +29,22 @@ export function finalOf(row) {
   return { result, label, detail };
 }
 
+/**
+ * One import payload per brand: a wallet can take deposits under brand A and pay withdrawals under brand B, and every
+ * row is written under the brand PEDPRO reported it for (priv.brand); rows without one (clip-only) go under the job's brand.
+ */
+export function buildPayloads(job, rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const brand = row.priv?.brand || job.brand;
+    if (!groups.has(brand)) groups.set(brand, []);
+    groups.get(brand).push(row);
+  }
+  // the job's own brand first so its batch id is the one stored on the job
+  return [...groups.entries()].sort(([a], [b]) => (a === job.brand ? -1 : b === job.brand ? 1 : a.localeCompare(b)))
+    .map(([brand, rs]) => buildPayload({ ...job, brand }, rs));
+}
+
 export function buildPayload(job, rows) {
   const typeOf = { ฝาก: 'ฝาก', ถอน: 'ถอน', โอนทุน: 'โอนทุน' };
   const out = rows.map((row) => {
@@ -70,13 +86,19 @@ export function confirmJob(job, { actor, dryRun = false }) {
   if (!['ready', 'confirmed'].includes(job.status)) throw new HttpError(400, 'งานยังไม่พร้อมบันทึก (ต้องประมวลผลเสร็จก่อน)');
   const rows = loadRows(job.id);
   if (!rows.length) throw new HttpError(400, 'งานนี้ไม่มีรายการ');
-  const payload = buildPayload(job, rows);
-  const result = importAuditResults({ ...payload, dryRun }, { actor, source: 'engine' });
+  const payloads = buildPayloads(job, rows);
+  const results = payloads.map((payload) => ({ brand: payload.brand, rows: payload.rows.length, ...importAuditResults({ ...payload, dryRun }, { actor, source: 'engine' }) }));
+  const result = {
+    ...results[0],
+    sheets: results.flatMap((r) => r.sheets || []),
+    totals: results.reduce((m, r) => { for (const [k, v] of Object.entries(r.totals || {})) m[k] = (m[k] || 0) + (Number(v) || 0); return m; }, {}),
+    byBrand: results.map((r) => ({ brand: r.brand, rows: r.rows, totals: r.totals })),
+  };
   if (!dryRun) {
-    const batchId = result.sheets?.[0]?.batchId ?? null;
+    const batchId = results[0]?.sheets?.[0]?.batchId ?? null;
     db.prepare("UPDATE audit_jobs SET status = 'confirmed', confirmed_at = datetime('now','localtime'), confirmed_by = ?, batch_id = COALESCE(?, batch_id), updated_at = datetime('now','localtime') WHERE id = ?")
       .run(actor, batchId, job.id);
-    logActivity(actor, 'engine.confirm', { job: job.id, brand: job.brand, date: job.job_date, wallet: job.wallet, ...result.totals, counts: result.sheets?.[0]?.counts });
+    logActivity(actor, 'engine.confirm', { job: job.id, brand: job.brand, brands: results.map((r) => r.brand), date: job.job_date, wallet: job.wallet, ...result.totals, counts: result.sheets?.map((s) => s.counts) });
   }
   const pending = rows.filter((r) => r.data.check === 'must' && !r.decision).length;
   const reuse = rows.filter((r) => r.priv?.txn).length;

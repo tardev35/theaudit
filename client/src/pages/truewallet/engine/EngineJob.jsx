@@ -96,9 +96,24 @@ function UploadBox({ icon: Icon, title, hint, accept, current, onUpload, disable
   )
 }
 
+/** Brand picker for the PEDPRO step: a wallet can take deposits under another brand than the one it pays withdrawals for. */
+function PedproBrandPick({ job, value, onChange }) {
+  const { brands } = useAuth()
+  return (
+    <Field label="แบรนด์ใน PEDPRO ที่จะเก็บ" hint={value !== job.brand ? `วอลเล็ท *${job.wallet} ใช้ข้ามแบรนด์ — ข้อมูลนี้จะถูกรวมเข้างาน ${job.brand} เอง` : 'ถ้าวอลเล็ทนี้รับฝากที่แบรนด์อื่น ให้เก็บซ้ำโดยเลือกแบรนด์นั้น'}>
+      <Select value={value} onChange={(e) => onChange(e.target.value)} className="max-w-60">
+        {(brands || []).map((b) => (
+          <option key={b.code} value={b.code}>{b.code}{b.name && b.name !== b.code ? ` · ${b.name}` : ''}{b.code === job.brand ? ' (แบรนด์ของงาน)' : ''}</option>
+        ))}
+      </Select>
+    </Field>
+  )
+}
+
 function PromptModal({ open, onClose, job }) {
   const toast = useToast()
-  const text = useMemo(() => (job ? pedproPrompt(job) : ''), [job])
+  const [brand, setBrand] = useState(job?.brand || '')
+  const text = useMemo(() => (job ? pedproPrompt({ ...job, brand: brand || job.brand }) : ''), [job, brand])
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text)
@@ -110,7 +125,8 @@ function PromptModal({ open, onClose, job }) {
   return (
     <Modal open={open} onClose={onClose} title="คำสั่งให้ Claude in Chrome เก็บข้อมูล PEDPRO" description="วางใน Cowork / Claude in Chrome ที่ล็อกอิน PEDPRO และ theaudit ไว้แล้ว ไม่ต้องใช้ token" size="xl"
       footer={<><Button variant="ghost" onClick={onClose}>ปิด</Button><Button variant="primary" icon={ClipboardCopy} onClick={copy}>คัดลอก</Button></>}>
-      <pre className="max-h-[60vh] overflow-auto rounded-xl border border-line bg-surface-2 p-4 text-xs leading-5 whitespace-pre-wrap text-fg">{text}</pre>
+      {job && <div className="mb-3"><PedproBrandPick job={job} value={brand || job.brand} onChange={setBrand} /></div>}
+      <pre className="max-h-[55vh] overflow-auto rounded-xl border border-line bg-surface-2 p-4 text-xs leading-5 whitespace-pre-wrap text-fg">{text}</pre>
     </Modal>
   )
 }
@@ -132,6 +148,7 @@ function parsePedproPaste(text) {
 /** Fallback when nobody has Claude in Chrome: copy the PEDPRO table page by page and paste it here. */
 function PedproPasteModal({ open, onClose, job, onDone }) {
   const toast = useToast()
+  const [brand, setBrand] = useState(job?.brand || '')
   const [inText, setInText] = useState('')
   const [outText, setOutText] = useState('')
   const [inCount, setInCount] = useState('')
@@ -146,8 +163,8 @@ function PedproPasteModal({ open, onClose, job, onDone }) {
       const totals = {}
       if (inCount) totals.inCount = Number(inCount)
       if (outCount) totals.outCount = Number(outCount)
-      const r = await api('/audit/pedpro', { method: 'POST', body: { brand: job.brand, date: job.job_date, wallet: job.wallet, inflow, outflow, totals } })
-      toast.success(`บันทึกข้อมูล PEDPRO แล้ว · เข้า ${fmtInt(r.in.count)} · ออก ${fmtInt(r.out.count)}`)
+      const r = await api('/audit/pedpro', { method: 'POST', body: { brand: brand || job.brand, date: job.job_date, wallet: job.wallet, inflow, outflow, totals } })
+      toast.success(`บันทึกข้อมูล PEDPRO (${brand || job.brand}) แล้ว · เข้า ${fmtInt(r.in.count)} · ออก ${fmtInt(r.out.count)}`)
       onDone()
     } catch (e) {
       toast.error(e.message)
@@ -168,6 +185,7 @@ function PedproPasteModal({ open, onClose, job, onDone }) {
   return (
     <Modal open={open} onClose={onClose} title="วางข้อมูลจากหน้ารายงานการเงิน PEDPRO" description="เปิด รายงาน → รายงานการเงิน → คลิกบัญชี TRUEW → ตั้งต่อหน้า 50 → ลากคลุมตารางแล้วคัดลอก มาวางทีละหน้าจนครบ" size="xl"
       footer={<><Button variant="ghost" onClick={onClose}>ยกเลิก</Button><Button variant="primary" icon={Save} onClick={submit} loading={saving} disabled={!inflow.length && !outflow.length}>บันทึกข้อมูล PEDPRO</Button></>}>
+      <div className="mb-4"><PedproBrandPick job={job} value={brand || job.brand} onChange={setBrand} /></div>
       <div className="grid gap-5 md:grid-cols-2">
         {box('แท็บ เงินเข้า', inText, setInText, inflow, inCount, setInCount)}
         {box('แท็บ เงินออก', outText, setOutText, outflow, outCount, setOutCount)}
@@ -377,7 +395,10 @@ export default function EngineJob() {
             <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-line bg-surface-2 p-4">
               <p className="flex items-center gap-2 text-sm font-semibold text-fg"><Database className="size-4 text-accent-ink" />PEDPRO รายงานการเงิน</p>
               {job.pedpro?.in || job.pedpro?.out ? (
-                <p className="text-xs text-good-ink">รับแล้ว · เข้า {fmtInt(job.pedpro.in?.count || 0)} รายการ {baht(job.pedpro.in?.sum)} · ออก {fmtInt(job.pedpro.out?.count || 0)} รายการ {baht(job.pedpro.out?.sum)}<span className="block text-muted">เมื่อ {fmtDateTime(job.pedpro.receivedAt)}</span></p>
+                <p className="text-xs text-good-ink">รับแล้ว · เข้า {fmtInt(job.pedpro.in?.count || 0)} รายการ {baht(job.pedpro.in?.sum)} · ออก {fmtInt(job.pedpro.out?.count || 0)} รายการ {baht(job.pedpro.out?.sum)}
+                  {job.pedpro.byBrand?.length > 1 && <span className="block text-fg">แยกตามแบรนด์: {job.pedpro.byBrand.map((b) => `${b.brand} เข้า ${fmtInt(b.in)} / ออก ${fmtInt(b.out)}`).join(' · ')}</span>}
+                  <span className="block text-muted">เมื่อ {fmtDateTime(job.pedpro.receivedAt)}{!job.pedpro.in && job.pedpro.out ? ' · ยังไม่มีเงินเข้า — ถ้าวอลเล็ทนี้รับฝากที่แบรนด์อื่น ให้เก็บแบรนด์นั้นเพิ่ม (เลือกแบรนด์ในหน้าต่างคำสั่ง/วางตาราง)' : ''}</span>
+                </p>
               ) : (
                 <p className="text-xs text-muted">ยังไม่มีข้อมูล — ให้ Claude in Chrome เก็บจากหน้ารายงานการเงินแล้วส่งเข้า API ด้วยคำสั่งด้านล่าง</p>
               )}
@@ -414,7 +435,7 @@ export default function EngineJob() {
       <PromptModal open={promptOpen} onClose={() => setPromptOpen(false)} job={job} />
       <PedproPasteModal open={pasteOpen} onClose={() => setPasteOpen(false)} job={job} onDone={() => { setPasteOpen(false); job$.reload() }} />
       <ConfirmDialog open={confirmOpen} onClose={() => setConfirmOpen(false)} onConfirm={doConfirm} busy={acting} tone="primary" title="บันทึกผลเข้าระบบ" confirmLabel="บันทึกผล"
-        message={preview ? `จะบันทึก ${fmtInt(preview.rows)} รายการของ ${job.brand} ${fmtDate(job.job_date)} — อัปเดตรายการเดิม ${fmtInt(preview.reuse)} · เพิ่มใหม่ ${fmtInt(preview.newRows)} · ผล: MATCH ${fmtInt(preview.byResult?.MATCH || 0)} / REVIEW ${fmtInt(preview.byResult?.REVIEW || 0)} / VIOLATION ${fmtInt(preview.byResult?.VIOLATION || 0)}${preview.pending ? ` · ${fmtInt(preview.pending)} รายการยังไม่ได้ตัดสิน จะถูกบันทึกเป็น REVIEW และเปิดเคส` : ''}${preview.sheets?.[0]?.errors?.length ? ` · ข้อผิดพลาด ${preview.sheets[0].errors.length} แถว` : ''}` : ''} />
+        message={preview ? `จะบันทึก ${fmtInt(preview.rows)} รายการของ ${job.brand} ${fmtDate(job.job_date)} — อัปเดตรายการเดิม ${fmtInt(preview.reuse)} · เพิ่มใหม่ ${fmtInt(preview.newRows)} · ผล: MATCH ${fmtInt(preview.byResult?.MATCH || 0)} / REVIEW ${fmtInt(preview.byResult?.REVIEW || 0)} / VIOLATION ${fmtInt(preview.byResult?.VIOLATION || 0)}${preview.pending ? ` · ${fmtInt(preview.pending)} รายการยังไม่ได้ตัดสิน จะถูกบันทึกเป็น REVIEW และเปิดเคส` : ''}${preview.byBrand?.length > 1 ? ` · แยกตามแบรนด์ที่ PEDPRO รายงาน: ${preview.byBrand.map((b) => `${b.brand} ${fmtInt(b.rows)}`).join(', ')}` : ''}${preview.sheets?.some((s) => s.errors?.length) ? ` · ข้อผิดพลาด ${preview.sheets.reduce((n, s) => n + (s.errors?.length || 0), 0)} แถว` : ''}` : ''} />
       <ConfirmDialog open={deleteOpen} onClose={() => setDeleteOpen(false)} busy={acting} title="ลบงานตรวจนี้" confirmLabel="ลบงาน"
         message="ไฟล์วิดีโอ เฟรม สลิป และผลรีวิวของงานนี้จะถูกลบ (ผลที่บันทึกเข้าระบบแล้วยังอยู่)"
         onConfirm={async () => { const r = await act(() => api(`/engine/jobs/${id}`, { method: 'DELETE' }), 'ลบงานแล้ว'); if (r) navigate('/truewallet/front/engine') }} />

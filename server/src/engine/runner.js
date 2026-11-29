@@ -49,7 +49,8 @@ export function enqueue(id) {
   if (!engineStatus().enabled) throw new HttpError(503, ffmpegOk ? 'ยังไม่ได้ตั้งค่า ANTHROPIC_API_KEY' : 'ไม่พบ ffmpeg บนเซิร์ฟเวอร์');
   if (!fileOf(id, 'video')) throw new HttpError(400, 'ยังไม่ได้อัปโหลดวิดีโอ Statement');
   if (!fileOf(id, 'export')) throw new HttpError(400, 'ยังไม่ได้อัปโหลด export ของ Telegram');
-  const pedpro = db.prepare('SELECT COUNT(*) AS n FROM pedpro_rows WHERE brand = ? AND pedpro_date = ? AND wallet = ?').get(job.brand, job.job_date, job.wallet).n;
+  // every brand that used this wallet that day (a wallet can take deposits under one brand and pay withdrawals under another)
+  const pedpro = db.prepare('SELECT COUNT(*) AS n FROM pedpro_rows WHERE pedpro_date = ? AND wallet = ?').get(job.job_date, job.wallet).n;
   if (!pedpro) throw new HttpError(400, 'ยังไม่มีข้อมูล PEDPRO ของวอลเล็ทนี้ — ให้ Claude in Chrome ส่งเข้า POST /api/audit/pedpro ก่อน');
   cancelled.delete(id);
   setStatus(id, 'queued', { error: null });
@@ -97,9 +98,11 @@ async function processJob(id) {
     clearDerived(id);
     const video = absPath(id, fileOf(id, 'video').path);
     const zip = absPath(id, fileOf(id, 'export').path);
-    const pedproRows = db.prepare('SELECT * FROM pedpro_rows WHERE brand = ? AND pedpro_date = ? AND wallet = ? ORDER BY dir, t').all(job.brand, job.job_date, job.wallet);
-    const pedproIn = pedproRows.filter((r) => r.dir === 'in').map((r) => ({ t: r.t, username: r.username, amount: r.amount, acct: r.customer_acct }));
-    const pedproOut = pedproRows.filter((r) => r.dir === 'out').map((r) => ({ t: r.t, username: r.username, amount: r.amount, acct: r.customer_acct }));
+    // all brands of this wallet-day: deposits may sit under another brand's PEDPRO than the withdrawals
+    const pedproRows = db.prepare('SELECT * FROM pedpro_rows WHERE pedpro_date = ? AND wallet = ? ORDER BY dir, t').all(job.job_date, job.wallet);
+    const pedproIn = pedproRows.filter((r) => r.dir === 'in').map((r) => ({ t: r.t, username: r.username, amount: r.amount, acct: r.customer_acct, brand: r.brand }));
+    const pedproOut = pedproRows.filter((r) => r.dir === 'out').map((r) => ({ t: r.t, username: r.username, amount: r.amount, acct: r.customer_acct, brand: r.brand }));
+    const pedproBrands = [...new Set([job.brand, ...pedproRows.map((r) => r.brand)])];
 
     // 1. frames
     setProgress(id, 'frames', 0, 1, 'วิเคราะห์การเลื่อนของวิดีโอและตัดเฟรม');
@@ -199,8 +202,8 @@ async function processJob(id) {
 
     // 6. match
     setProgress(id, 'match', 0, 1, 'จับคู่ PEDPRO ↔ สลิป ↔ วิดีโอ');
-    const existing = db.prepare(`SELECT id, txn_at, txn_type, system_amount, username, channel, account_code, clip_amount, slip_amount, customer_name, result, result_label, detail, extra
-                                 FROM transactions WHERE brand = ? AND txn_date = ? AND side = ?`).all(job.brand, job.job_date, job.side)
+    const existing = db.prepare(`SELECT id, brand, txn_at, txn_type, system_amount, username, channel, account_code, clip_amount, slip_amount, customer_name, result, result_label, detail, extra
+                                 FROM transactions WHERE brand IN (${pedproBrands.map(() => '?').join(',')}) AND txn_date = ? AND side = ?`).all(...pedproBrands, job.job_date, job.side)
       .map((r) => ({ ...r, extra: J(r.extra, {}) }));
     // when the export was made before the day's last transaction, slips after that moment cannot be in the file
     const exportLast = insp.topics.reduce((m, t) => (t.last && (!m || t.last > m) ? t.last : m), null);

@@ -129,7 +129,9 @@ docs/AUDIT-API.md คู่มือ Audit API สำหรับทีม audit
 
 ## Audit Engine (ตรวจอัตโนมัติ) — `server/src/engine/`
 
-- 1 งาน (`audit_jobs`) = แบรนด์-วัน-วอลเล็ท (4 ตัวท้าย) · ข้อมูลเข้า 3 อย่าง: `pedpro_rows` (Claude in Chrome ส่ง `POST /api/audit/pedpro` จากหน้ารายงานการเงิน
+- 1 งาน (`audit_jobs`) = แบรนด์-วัน-วอลเล็ท (4 ตัวท้าย) — แบรนด์ของงาน = แบรนด์ที่จ่ายถอน/ห้อง Telegram แต่ **PEDPRO รวมทุกแบรนด์ของวอลเล็ท-วันนั้น**
+  (วอลเล็ทรับฝากที่แบรนด์หนึ่ง จ่ายถอนที่อีกแบรนด์ได้ — ยืนยันกับผู้ใช้ 29 พ.ย. 2026) แต่ละแถวจำแบรนด์ของตัวเอง (`priv.brand`) และ confirm เขียน 1 import ต่อแบรนด์
+  · ข้อมูลเข้า 3 อย่าง: `pedpro_rows` (Claude in Chrome ส่ง `POST /api/audit/pedpro` จากหน้ารายงานการเงิน
   แยกตามบัญชี — เวลาถอน = **เวลาถอนสำเร็จ** ต่างจากหน้ารายการถอนเงินที่เป็นเวลาคิว), วิดีโอ Statement, zip ของ Telegram export
 - pipeline (`runner.js`, ทีละงาน): `video.js` วัดการเลื่อนด้วย worker แล้วเลือกเฟรมให้ทุกแถวถูกเห็น ≥2 ครั้ง → `reader.js` (Claude API อ่านเฟรม/สลิป,
   โมเดลจาก setting `engine.model`) → `stitch.js` เย็บ + หา gap → ดึงเฟรมเพิ่มที่รอยต่อ + กู้ยอดที่ปุ่มลอยบัง (`extractFrames` รอบ ±0.3–0.6 วิ)

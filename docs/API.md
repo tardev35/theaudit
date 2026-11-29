@@ -339,7 +339,9 @@ normal Audit API import (`source = 'engine'`). Server modules: `server/src/engin
 - `GET /status` → `{ enabled, apiKey, ffmpeg, model }`
 - `GET /jobs?brand&from&to&limit` → `{ rows: [job + pedpro + hasVideo + hasExport], engine }`
 - `POST /jobs { brand, date, wallet, account_code?, shift?, side? }` → job (409 when an active job for the same brand-day-wallet exists)
-- `GET /jobs/:id` → job `{ …, progress, usage, summary, files: { video, export }, pedpro: { in, out, receivedAt }, costThb, engine }`
+- `GET /jobs/:id` → job `{ …, progress, usage, summary, files: { video, export }, pedpro: { in, out, receivedAt, byBrand: [{ brand, in, out }] }, costThb, engine }` —
+  `pedpro` covers every brand that reported this wallet on that day (a wallet may take deposits under another brand); rows carry `brand`
+  and `POST /jobs/:id/confirm` writes one import per brand (`byBrand` in its result)
 - `PATCH /jobs/:id { shift?, account_code?, geometry? }` · `DELETE /jobs/:id` (confirmed jobs: admin only; transactions stay)
 - `PUT /jobs/:id/video` / `PUT /jobs/:id/export?filename=` — raw body streamed to disk (1 GB / 1.5 GB cap). The export upload parses the zip at once and
   returns `topics: { format, candidates: [{ id, photos, messages, score, samples }], auto, lastMessage }`; `POST /jobs/:id/topic { topic }` picks one.
