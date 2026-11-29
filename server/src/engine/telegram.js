@@ -114,18 +114,36 @@ export async function inspectExport(zipPath) {
  * Pick the topic for a job from the hints (brand code + aliases, wallet last4, staff nicknames).
  * Returns { topicId, score, candidates } — topicId null when no topic stands out.
  */
+/**
+ * hints: { codes: brand code/name/aliases, wallets: wallet numbers or last4, names: staff nicknames/full names } (or a flat
+ * array, treated as names). Brand codes are matched as whole Latin words ("เอกwe", "SB ถอน SB" count; "sb" inside "absb" does not).
+ * Each candidate carries `hits` (texts per hint kind) and `samples` = texts that contain a hint, so the person can tell the rooms apart.
+ */
 export function pickTopic(topics, hints) {
-  const words = [...new Set(hints.map((h) => String(h || '').trim().toLowerCase()).filter((h) => h.length >= 2))];
+  const h = Array.isArray(hints) ? { names: hints } : hints || {};
+  const clean = (xs, min) => [...new Set((xs || []).map((x) => String(x || '').trim().toLowerCase()).filter((x) => x.length >= min))];
+  const codes = clean(h.codes, 2).map((c) => new RegExp(`(^|[^a-z0-9])${c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9])`, 'i'));
+  const wallets = clean(h.wallets, 4).map((w) => w.replace(/\D/g, '').slice(-4)).filter(Boolean);
+  const names = clean(h.names, 2);
   const scored = topics.map((t) => {
-    let score = 0;
+    const hits = { brand: 0, wallet: 0, name: 0 };
+    const samples = [];
     for (const txt of t.texts) {
       const low = txt.toLowerCase();
-      if (words.some((w) => low.includes(w))) score++;
+      const b = codes.some((re) => re.test(low)), w = wallets.some((x) => low.includes(x)), n = names.some((x) => low.includes(x));
+      if (b) hits.brand++;
+      if (w) hits.wallet++;
+      if (n) hits.name++;
+      if ((b || w || n) && samples.length < 3) samples.push(safeText(txt)?.slice(0, 60));
     }
-    return { id: t.id, messages: t.messages, photos: t.photos, first: t.first, last: t.last, score, samples: t.texts.slice(0, 3).map((s) => safeText(s)?.slice(0, 60)).filter(Boolean) };
+    const score = hits.brand * 3 + hits.wallet * 2 + hits.name;
+    return {
+      id: t.id, messages: t.messages, photos: t.photos, first: t.first, last: t.last, score, hits,
+      samples: (samples.length ? samples : t.texts.slice(0, 3).map((s) => safeText(s)?.slice(0, 60))).filter(Boolean),
+    };
   }).sort((a, b) => b.score - a.score || b.photos - a.photos);
   const [top, second] = scored;
-  const topicId = top && top.score >= 2 && (!second || top.score >= second.score * 2) ? top.id : null;
+  const topicId = top && top.score >= 3 && (!second || top.score >= second.score * 2) ? top.id : null;
   return { topicId, score: top?.score ?? 0, candidates: scored.slice(0, 20) };
 }
 

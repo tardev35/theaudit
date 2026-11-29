@@ -11,7 +11,20 @@ import { engineConcurrency, engineEnabled, engineModel, readFrame, readSlip } fr
 import { applyRecovered, stitch } from './stitch.js';
 import { extractTopic, inspectExport, pickTopic } from './telegram.js';
 import { matchJob } from './match.js';
-import { mapLimit, mins } from './text.js';
+import { last4, mapLimit, mins } from './text.js';
+
+/** What identifies the brand's room in a Telegram export: brand codes/names, the brand's wallets, and its staff names. */
+export function topicHints(job) {
+  const brand = db.prepare('SELECT code, name, aliases FROM brands WHERE code = ?').get(job.brand);
+  const roster = db.prepare('SELECT nickname, full_name FROM roster WHERE roster_date = ? AND brand = ?').all(job.job_date, job.brand);
+  const mapping = db.prepare('SELECT wallet, nickname, owner FROM accounts WHERE brand = ? OR brand LIKE ? OR brand LIKE ? OR brand LIKE ?')
+    .all(job.brand, `${job.brand} /%`, `% / ${job.brand}`, `% / ${job.brand} /%`);
+  return {
+    codes: [brand?.code, brand?.name, ...String(brand?.aliases || '').split(',')].map((s) => String(s || '').trim()).filter(Boolean),
+    wallets: [job.wallet, ...mapping.map((a) => last4(a.wallet))].filter(Boolean),
+    names: [...roster.flatMap((r) => [r.nickname, r.full_name]), ...mapping.flatMap((a) => [a.nickname, a.owner])].filter(Boolean),
+  };
+}
 
 let ffmpegOk = null;
 export async function checkTools() {
@@ -173,9 +186,7 @@ async function processJob(id) {
     const insp = await inspectExport(zip);
     let topicId = job.telegram_topic != null && job.telegram_topic !== '' ? Number(job.telegram_topic) : null;
     if (topicId == null) {
-      const nick = db.prepare('SELECT nickname, full_name FROM roster WHERE roster_date = ? AND brand = ?').all(job.job_date, job.brand).flatMap((r) => [r.nickname, r.full_name]);
-      const brand = db.prepare('SELECT code, aliases FROM brands WHERE code = ?').get(job.brand);
-      const pick = pickTopic(insp.topics, [brand?.code, ...(brand?.aliases || '').split(','), job.wallet, ...nick]);
+      const pick = pickTopic(insp.topics, topicHints(job));
       if (pick.topicId == null) {
         setStatus(id, 'created', { progress: JSON.stringify({ step: 'topic', needsTopic: true, candidates: pick.candidates, message: 'เลือกห้องของแบรนด์ใน export แล้วกดเริ่มใหม่' }) });
         return;

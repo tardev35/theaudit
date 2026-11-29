@@ -7,6 +7,7 @@ import { Badge, Button, Card, CardHeader, DateInput, EmptyState, ErrorBanner, Fi
 import { BrandTag } from '../../../components/ui/badges'
 import { api } from '../../../lib/api'
 import { useAuth } from '../../../lib/auth'
+import { todayISO } from '../../../lib/dates'
 import { useFilters } from '../../../lib/filters'
 import { fmtDate, fmtInt, fmtRelative } from '../../../lib/format'
 import { useToast } from '../../../lib/toast'
@@ -36,7 +37,7 @@ function CreateJobModal({ open, onClose, onCreated }) {
   const { brand: filterBrand } = useFilters()
   const toast = useToast()
   const [brand, setBrand] = useState(filterBrand || brands[0]?.code || '')
-  const [date, setDate] = useState(meta?.latestDate || '')
+  const [date, setDate] = useState(todayISO()) // the shift being audited is normally today's (or yesterday's) — not the data's latest date
   const [wallet, setWallet] = useState('')
   const [accountCode, setAccountCode] = useState('')
   const [shift, setShift] = useState('')
@@ -47,7 +48,7 @@ function CreateJobModal({ open, onClose, onCreated }) {
   useEffect(() => {
     if (!open) return
     setBrand(filterBrand || brands[0]?.code || '')
-    setDate(meta?.latestDate || '')
+    setDate(todayISO())
     setWallet('')
     setAccountCode('')
     setShift('')

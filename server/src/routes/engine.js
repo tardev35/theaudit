@@ -7,7 +7,7 @@ import { db, brandResolver, logActivity, SIDES } from '../db.js';
 import { requireRole } from '../auth.js';
 import { HttpError, dateParam, intParam } from '../http.js';
 import { absPath, ensureJobDir, fileOf, removeJobFiles, replaceFile, saveChunk, saveRequestBody } from '../engine/storage.js';
-import { cancel, engineStatus, enqueue, getJob, jobView } from '../engine/runner.js';
+import { cancel, engineStatus, enqueue, getJob, jobView, topicHints } from '../engine/runner.js';
 import { confirmJob, loadRows, shareJob, unshareJob } from '../engine/confirm.js';
 import { estimateCostThb } from '../engine/reader.js';
 import { inspectExport, pickTopic } from '../engine/telegram.js';
@@ -122,9 +122,7 @@ async function attachExport(job, { size, meta }) {
   replaceFile(job.id, 'export', 'export.zip', { mediaType: 'application/zip', size, meta });
   try {
     const insp = await inspectExport(absPath(job.id, 'export.zip'));
-    const nick = db.prepare('SELECT nickname, full_name FROM roster WHERE roster_date = ? AND brand = ?').all(job.job_date, job.brand).flatMap((r) => [r.nickname, r.full_name]);
-    const brand = db.prepare('SELECT code, aliases FROM brands WHERE code = ?').get(job.brand);
-    const pick = pickTopic(insp.topics, [brand?.code, ...(brand?.aliases || '').split(','), job.wallet, ...nick]);
+    const pick = pickTopic(insp.topics, topicHints(job));
     const lastMessage = insp.topics.reduce((m, t) => (t.last && (!m || t.last > m) ? t.last : m), null);
     db.prepare("UPDATE audit_jobs SET telegram_topic = ?, status = 'created', progress = ?, updated_at = datetime('now','localtime') WHERE id = ?")
       .run(pick.topicId == null ? null : String(pick.topicId), JSON.stringify({ step: 'topic', needsTopic: pick.topicId == null, candidates: pick.candidates, message: pick.topicId == null ? 'เลือกห้องของแบรนด์ใน export' : `เลือกห้อง ${pick.topicId} อัตโนมัติ` }), job.id);

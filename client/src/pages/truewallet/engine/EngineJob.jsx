@@ -402,12 +402,17 @@ export default function EngineJob() {
           </div>
           {job.files?.export && (p.candidates?.length > 0) && (
             <div className="border-t border-line px-5 py-4">
-              <Field label="ห้อง (topic) ของแบรนด์ใน export" hint={needsTopic ? 'ระบบเลือกอัตโนมัติไม่ได้ เลือกห้องที่เป็นกลุ่มสลิปของแบรนด์นี้' : `ระบบเลือกห้อง ${job.telegram_topic} ให้แล้ว เปลี่ยนได้`}>
+              <Field label="ห้อง (topic) ของแบรนด์ใน export" hint={needsTopic ? `ระบบเลือกอัตโนมัติไม่ได้ — เลือกห้องที่ "พบชื่อแบรนด์ ${job.brand}" หรือเลขวอลเล็ท *${job.wallet} มากที่สุด (เรียงคะแนน ★ จากมากไปน้อย; ถ้าไม่มีเลย แปลว่าใน export ไม่มีห้องของแบรนด์นี้ หรือห้องนั้นไม่มีข้อความที่เอ่ยชื่อแบรนด์)` : `ระบบเลือกห้อง ${job.telegram_topic} ให้แล้ว เปลี่ยนได้`}>
                 <Select value={job.telegram_topic ?? ''} onChange={(e) => act(() => api(`/engine/jobs/${id}/topic`, { method: 'POST', body: { topic: e.target.value } }))} className="max-w-xl" disabled={!can.write || busy}>
                   <option value="" disabled>เลือกห้อง…</option>
-                  {p.candidates.map((c) => (
-                    <option key={c.id} value={c.id}>ห้อง {c.id} · รูป {fmtInt(c.photos)} · ข้อความ {fmtInt(c.messages)} · คะแนน {c.score}{c.samples?.length ? ` · “${c.samples[0]}”` : ''}</option>
-                  ))}
+                  {p.candidates.map((c) => {
+                    const why = [c.hits?.brand ? `ชื่อแบรนด์ ${fmtInt(c.hits.brand)} ครั้ง` : null, c.hits?.wallet ? `เลขวอลเล็ท ${fmtInt(c.hits.wallet)}` : null, c.hits?.name ? `ชื่อพนักงาน ${fmtInt(c.hits.name)}` : null].filter(Boolean).join(', ')
+                    return (
+                      <option key={c.id} value={c.id}>
+                        {c.score > 0 ? `★ ${c.score} · ` : ''}ห้อง {c.id} · รูป {fmtInt(c.photos)} · ข้อความ {fmtInt(c.messages)}{why ? ` · พบ ${why}` : ' · ไม่พบคำที่บ่งบอกแบรนด์'}{c.samples?.length ? ` · “${c.samples[0]}”` : ''}
+                      </option>
+                    )
+                  })}
                 </Select>
               </Field>
             </div>
