@@ -6,6 +6,13 @@ export function todayISO() {
   }).format(new Date())
 }
 
+/** The shift being audited: today in Asia/Bangkok, but before 06:00 it is still yesterday's shift (the team closes a day after midnight). */
+export function shiftDateISO() {
+  const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', hour12: false }).format(new Date()))
+  const today = todayISO()
+  return hour < 6 ? addDays(today, -1) : today
+}
+
 export function addDays(iso, n) {
   const [y, m, d] = iso.split('-').map(Number)
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10)
