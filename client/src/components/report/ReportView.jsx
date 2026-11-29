@@ -135,7 +135,7 @@ function DecisionCell({ r }) {
   )
 }
 
-export function RowsTable({ rows, compact, mode = 'public', onRowClick, selectedId }) {
+export function RowsTable({ rows, compact, mode = 'public', onRowClick, selectedId, brand = null }) {
   const job = mode === 'job'
   const hasTeam = rows.some((r) => r.team)
   return (
@@ -180,7 +180,7 @@ export function RowsTable({ rows, compact, mode = 'public', onRowClick, selected
                   <span className="inline-flex items-center gap-1.5">
                     <KindIcon className={cx('size-3.5', r.kind === 'ฝาก' ? 'text-good-ink' : 'text-crit-ink')} aria-hidden />
                     {r.kind}
-                    {r.brand && day.brand && r.brand !== day.brand && (
+                    {r.brand && brand && r.brand !== brand && (
                       <span className="rounded bg-accent-soft px-1 text-[10px] font-bold text-accent-ink" title={`PEDPRO รายงานรายการนี้ใต้แบรนด์ ${r.brand}`}>{r.brand}</span>
                     )}
                   </span>
@@ -318,14 +318,14 @@ export default function ReportView({ day, mode = 'public', onRowClick, onExtraCl
       <Card className="border-warn/40">
         <CardHeader icon={UserCheck} title={`ให้คนตรวจขั้นสุดท้าย · ${fmtInt(must.length + mustExtras.length)} รายการ`}
           subtitle={mode === 'job' ? 'คลิกแถวเพื่อดูหลักฐานและตัดสิน · รายการที่ยังไม่ตัดสินจะถูกบันทึกเป็น REVIEW พร้อมเปิดเคส' : 'Final human check · ดูเฉพาะรายการเหล่านี้ พร้อมวินาทีในคลิป'} />
-        {must.length ? <RowsTable rows={must} compact mode={mode} onRowClick={onRowClick} selectedId={selectedId} /> : <EmptyState compact icon={CircleCheck} title="ไม่มีรายการที่ต้องให้คนตรวจ" />}
+        {must.length ? <RowsTable rows={must} compact mode={mode} onRowClick={onRowClick} selectedId={selectedId} brand={day.brand} /> : <EmptyState compact icon={CircleCheck} title="ไม่มีรายการที่ต้องให้คนตรวจ" />}
         {mustExtras.length > 0 && <div className="border-t border-line"><ExtraList items={mustExtras} tone="warn" onItemClick={onExtraClick} /></div>}
       </Card>
 
       <Card>
         <CardHeader icon={Eye} title="รายการทั้งหมด" subtitle="All transactions · เวลา = เวลาในระบบหลังบ้าน (ถอน: เวลาคิว และเวลาถอนสำเร็จ)"
           actions={<SegmentedControl size="sm" ariaLabel="กรองรายการ" options={filters.map((f) => ({ ...f, count: counts[f.value] }))} value={filter} onChange={setFilter} />} />
-        {shown.length ? <RowsTable rows={shown} mode={mode} onRowClick={onRowClick} selectedId={selectedId} /> : <EmptyState compact title="ไม่มีรายการในกลุ่มนี้" />}
+        {shown.length ? <RowsTable rows={shown} mode={mode} onRowClick={onRowClick} selectedId={selectedId} brand={day.brand} /> : <EmptyState compact title="ไม่มีรายการในกลุ่มนี้" />}
       </Card>
 
       {extras.filter((e) => e.check !== 'must').length > 0 && (
