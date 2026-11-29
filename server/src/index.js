@@ -57,6 +57,8 @@ app.use('/api', (_req, res) => res.status(404).json({ error: 'ไม่พบ AP
 // Production: serve the built React app.
 if (fs.existsSync(path.join(config.clientDist, 'index.html'))) {
   app.use(express.static(config.clientDist, { index: false, maxAge: '1h' }));
+  // a hashed asset that no longer exists (tab opened before a deploy) must 404, not get the SPA page as "JavaScript"
+  app.get('/assets/{*splat}', (_req, res) => res.status(404).type('text/plain').send('asset not found'));
   app.get('/{*splat}', (req, res) => {
     // public report pages (/r/<slug>) are shared by link only — keep them out of search engines
     if (req.path.startsWith('/r/')) res.setHeader('X-Robots-Tag', 'noindex, nofollow');

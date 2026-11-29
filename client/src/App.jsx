@@ -1,4 +1,5 @@
 import { lazy, Suspense } from 'react'
+import { RouteErrorBoundary } from './components/ui/ErrorBoundary'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { FolderArchive, Headset, Layers, Megaphone, RefreshCw, ServerCrash } from 'lucide-react'
 import AppShell from './components/layout/AppShell'
@@ -82,6 +83,7 @@ export default function App() {
       <ToastProvider>
         <AuthProvider>
           <BrowserRouter>
+            <RouteErrorBoundary>
             <Suspense fallback={<FullScreen><LoadingBlock /></FullScreen>}>
               <Routes>
                 <Route path="/login" element={<LoginPage />} />
@@ -181,6 +183,7 @@ export default function App() {
                 </Route>
               </Routes>
             </Suspense>
+            </RouteErrorBoundary>
           </BrowserRouter>
         </AuthProvider>
       </ToastProvider>
