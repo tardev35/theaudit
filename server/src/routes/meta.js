@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { db, getSetting, setSetting, logActivity, SIDES } from '../db.js';
+import { db, getSetting, setSetting, logActivity, SIDES, normalizeTxnType } from '../db.js';
 import { requireRole } from '../auth.js';
 import { config } from '../config.js';
 import { HttpError, intParam } from '../http.js';
@@ -102,7 +102,7 @@ metaRouter.patch('/brands/:code', requireRole('admin'), (req, res) => {
 
 // ---------------------------------------------------------------- reference data from the sheet
 // ---------------------------------------------------------------- Master Mapping (บัญชีที่อนุญาต) CRUD
-const ACCOUNT_FIELDS = ['account_code', 'brand', 'wallet', 'nickname', 'owner', 'status', 'side', 'note'];
+const ACCOUNT_FIELDS = ['account_code', 'brand', 'wallet', 'nickname', 'owner', 'status', 'txn_type', 'side', 'note'];
 
 metaRouter.get('/accounts', (req, res) => {
   const side = req.query.side;
@@ -136,6 +136,7 @@ function cleanAccount(body, { partial }) {
     if (!out.brand) throw new HttpError(400, 'ต้องระบุแบรนด์');
   }
   if (out.wallet !== undefined) out.wallet = normalizeWallet(out.wallet);
+  if (out.txn_type !== undefined) out.txn_type = normalizeTxnType(out.txn_type);
   if (out.side !== undefined || !partial) {
     out.side = out.side ?? 'front';
     if (!SIDES.includes(out.side)) throw new HttpError(400, 'side ต้องเป็น front หรือ back');

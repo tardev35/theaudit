@@ -178,7 +178,7 @@
 |---|---|---|
 | GET | `/api/audit/reference` | `{ brands, accounts, rules, results }` — ข้อมูลอ้างอิงก่อนเริ่มตรวจ |
 | GET | `/api/audit/results?brand=SF&date=2026-11-22&result=REVIEW,VIOLATION` | อ่านรายการที่บันทึกไว้ (มี `id`, `case_status`, `case_note` ที่ทีมบันทึก) |
-| PUT | `/api/audit/accounts` | อัปเดต Master Mapping: `{ "mode": "upsert" \| "replace", "accounts": [{ "account_code", "brand", "wallet", "owner", "status", "note" }] }` — `status` = `หลัก` / `สำรอง` / `ห้ามใช้` |
+| PUT | `/api/audit/accounts` | อัปเดต Master Mapping: `{ "mode": "upsert" \| "replace", "accounts": [{ "account_code", "brand", "wallet", "owner", "status", "txn_type", "note" }] }` — `status` = `หลัก` / `สำรอง` / `ห้ามใช้`, `txn_type` = `ฝาก` / `ถอน` / `ฝาก+ถอน` (ประเภทที่ PEDPRO เปิดใช้บัญชีนั้น; เว้นว่าง = คงค่าเดิม) |
 | PUT | `/api/audit/rules` | แทนที่กฎการตรวจทั้งหมด: `{ "rules": [{ "name", "condition", "result" }] }` |
 | PUT | `/api/audit/roster` | ทะเบียนบัญชีประจำวัน (แทนแท็บ `Roster DD-MM`) — ดูหัวข้อ 6.1 |
 | GET | `/api/audit/roster?date=2026-11-26` | อ่านทะเบียนบัญชีของวันนั้น |

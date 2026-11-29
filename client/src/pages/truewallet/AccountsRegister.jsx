@@ -6,13 +6,24 @@ import { Badge, Button, Card, EmptyState, ErrorBanner, Field, Input, LoadingBloc
 import { api } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { fmtDateTime, fmtInt } from '../../lib/format'
-import { ACCOUNT_STATUSES, SIDE_META, brandOrder, brandTokens, makeBrandResolver } from '../../lib/roster'
+import { ACCOUNT_STATUSES, ACCOUNT_TXN_TYPES, SIDE_META, brandOrder, brandTokens, makeBrandResolver } from '../../lib/roster'
 import { useToast } from '../../lib/toast'
 import { useApi } from '../../lib/useApi'
 
 const TH = 'sticky top-0 z-10 border-b border-line bg-surface-2 px-3 py-2.5 text-left text-xs font-semibold whitespace-nowrap text-muted'
 const TD = 'border-b border-line px-3 py-2 align-middle'
-const FIELDS = ['account_code', 'brand', 'wallet', 'nickname', 'owner', 'status', 'side', 'note']
+const FIELDS = ['account_code', 'brand', 'wallet', 'nickname', 'owner', 'status', 'txn_type', 'side', 'note']
+
+/** ประเภทที่ใช้บัญชี (ฝาก / ถอน / ฝาก+ถอน) — สีคงที่ ไม่สื่อผลตรวจ */
+function TxnTypeBadge({ value }) {
+  if (!value) return <span className="text-subtle">–</span>
+  const tone = value === 'ฝาก+ถอน' ? 'info' : value === 'ถอน' ? 'warn' : 'neutral'
+  return (
+    <Badge size="xs" tone={tone} title={`ใช้สำหรับ${value}`}>
+      {value}
+    </Badge>
+  )
+}
 
 function AccountForm({ row, defaultBrand, onClose, onSaved }) {
   const isNew = !row?.id
@@ -21,7 +32,7 @@ function AccountForm({ row, defaultBrand, onClose, onSaved }) {
   const uid = useId()
   const [f, setF] = useState(() =>
     isNew
-      ? { account_code: '', brand: defaultBrand || '', wallet: '', nickname: '', owner: '', status: 'หลัก', side: 'front', note: '' }
+      ? { account_code: '', brand: defaultBrand || '', wallet: '', nickname: '', owner: '', status: 'หลัก', txn_type: '', side: 'front', note: '' }
       : Object.fromEntries(FIELDS.map((k) => [k, row[k] ?? (k === 'side' ? 'front' : '')])),
   )
   const [error, setError] = useState('')
@@ -99,7 +110,7 @@ function AccountForm({ row, defaultBrand, onClose, onSaved }) {
             <Input id={`${uid}-owner`} value={f.owner} onChange={(e) => set('owner', e.target.value)} />
           </Field>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-3">
           <Field label="สถานะ" htmlFor={`${uid}-status`}>
             <Select id={`${uid}-status`} value={f.status} onChange={(e) => set('status', e.target.value)}>
               {!f.status && <option value="">— ไม่ระบุ —</option>}
@@ -109,6 +120,16 @@ function AccountForm({ row, defaultBrand, onClose, onSaved }) {
                 </option>
               ))}
               {f.status && !ACCOUNT_STATUSES.includes(f.status) && <option value={f.status}>{f.status}</option>}
+            </Select>
+          </Field>
+          <Field label="ประเภท (ใช้ฝาก / ถอน)" htmlFor={`${uid}-txn`}>
+            <Select id={`${uid}-txn`} value={f.txn_type || ''} onChange={(e) => set('txn_type', e.target.value)}>
+              <option value="">— ไม่ระบุ —</option>
+              {ACCOUNT_TXN_TYPES.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
             </Select>
           </Field>
           <Field label="ฝั่ง" htmlFor={`${uid}-side`}>
@@ -159,7 +180,7 @@ export default function AccountsRegister({ initialBrand }) {
           (!brand || a._brands.includes(brand)) &&
           (!status || a.status === status) &&
           (!side || (a.side || 'front') === side) &&
-          (!needle || [a.account_code, a.wallet, a.nickname, a.owner, a.note, a.brand].some((v) => String(v || '').toLowerCase().includes(needle))),
+          (!needle || [a.account_code, a.wallet, a.nickname, a.owner, a.note, a.brand, a.txn_type].some((v) => String(v || '').toLowerCase().includes(needle))),
       )
       .sort((a, b) => order(a._brands[0]) - order(b._brands[0]) || String(a.brand).localeCompare(String(b.brand)) || String(a.account_code).localeCompare(String(b.account_code)))
   }, [all, q, brand, status, side, resolve, order])
@@ -241,6 +262,7 @@ export default function AccountsRegister({ initialBrand }) {
                 <th className={cx(TH, 'w-[96px]')}>ชื่อเล่น</th>
                 <th className={cx(TH, 'w-[200px]')}>เจ้าของบัญชี</th>
                 <th className={cx(TH, 'w-[104px]')}>สถานะ</th>
+                <th className={cx(TH, 'w-[96px]')}>ประเภท</th>
                 <th className={cx(TH, 'w-[88px]')}>ฝั่ง</th>
                 <th className={cx(TH, 'w-[200px]')}>หมายเหตุ</th>
                 {can.admin && (
@@ -268,6 +290,9 @@ export default function AccountsRegister({ initialBrand }) {
                   <td className={TD}>{a.owner || <span className="text-subtle">–</span>}</td>
                   <td className={TD}>
                     <AccountStatusBadge status={a.status} />
+                  </td>
+                  <td className={TD}>
+                    <TxnTypeBadge value={a.txn_type} />
                   </td>
                   <td className={TD}>
                     <Badge size="xs" tone={(a.side || 'front') === 'front' ? 'neutral' : 'info'}>

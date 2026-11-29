@@ -1,6 +1,6 @@
 // Import pipeline: workbook / table -> normalized records -> upsert into SQLite.
 import * as XLSX from 'xlsx';
-import { db, brandResolver, logActivity, setSetting, getSetting, SIDES } from './db.js';
+import { db, brandResolver, logActivity, setSetting, getSetting, SIDES, normalizeTxnType } from './db.js';
 import { normalizeTable, normHeader, mapHeaders, parseTitle, rowKeyBase, rowKey, ROW_KEY_VERSION } from './normalize.js';
 import { HttpError } from './http.js';
 
@@ -212,16 +212,23 @@ function importAccounts(table, { name, dryRun }) {
   const col = (n) => header.indexOf(n); // first occurrence = the mapping table (left block)
   const c = {
     brand: col('แบรนด์'), code: col('รหัสบัญชี'), wallet: col('บัญชีtruemoney'),
-    owner: col('เจ้าของบัญชี'), status: col('สถานะ'), note: col('หมายเหตุ'),
+    owner: col('เจ้าของบัญชี'), status: col('สถานะ'), note: col('หมายเหตุ'), txnType: col('ประเภท'),
   };
   const rows = [];
   for (const r of table.slice(hIdx + 1)) {
     const code = String(r?.[c.code] ?? '').trim();
     if (!code) continue;
     const get = (i) => (i >= 0 ? String(r[i] ?? '').trim() || null : null);
+    let txn_type;
+    try {
+      txn_type = normalizeTxnType(get(c.txnType));
+    } catch (e) {
+      out.errors.push(`${code}: ${e.message}`);
+      txn_type = null;
+    }
     rows.push({
       account_code: code, brand: get(c.brand), wallet: get(c.wallet),
-      owner: get(c.owner), status: get(c.status), note: get(c.note),
+      owner: get(c.owner), status: get(c.status), note: get(c.note), txn_type,
     });
   }
   return saveAccounts(rows, { out, dryRun, replace: false });
@@ -258,6 +265,7 @@ function saveAccounts(input, { out, dryRun, replace }) {
     wallet: normalizeWallet(a.wallet), owner: cleanText(a.owner), status: cleanText(a.status), note: cleanText(a.note),
     nickname: cleanText(a.nickname) ?? nicknameFromAccountCode(a.account_code),
     side: SIDES.includes(a.side) ? a.side : null, // null = keep what is stored (sheets don't carry it)
+    txn_type: normalizeTxnType(a.txn_type), // null = keep what is stored
   }));
   out.rows = rows.length;
   if (dryRun) {
@@ -266,12 +274,13 @@ function saveAccounts(input, { out, dryRun, replace }) {
   }
   db.transaction(() => {
     const up = db.prepare(`
-      INSERT INTO accounts (account_code, brand, wallet, owner, status, note, nickname, side, updated_at)
-      VALUES (@account_code, @brand, @wallet, @owner, @status, @note, @nickname, COALESCE(@side, 'front'), datetime('now','localtime'))
+      INSERT INTO accounts (account_code, brand, wallet, owner, status, note, nickname, side, txn_type, updated_at)
+      VALUES (@account_code, @brand, @wallet, @owner, @status, @note, @nickname, COALESCE(@side, 'front'), @txn_type, datetime('now','localtime'))
       ON CONFLICT(account_code) DO UPDATE SET brand = excluded.brand, wallet = excluded.wallet,
         owner = excluded.owner, status = excluded.status, note = excluded.note,
         nickname = COALESCE(excluded.nickname, accounts.nickname),
         side = CASE WHEN @side IS NULL THEN accounts.side ELSE excluded.side END,
+        txn_type = COALESCE(excluded.txn_type, accounts.txn_type),
         updated_at = excluded.updated_at`);
     const exists = db.prepare('SELECT 1 FROM accounts WHERE account_code = ?');
     for (const row of rows) {

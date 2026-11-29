@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { config, DEFAULT_BRANDS } from './config.js';
+import { HttpError } from './http.js';
 
 fs.mkdirSync(path.dirname(config.dbPath), { recursive: true });
 
@@ -239,6 +240,7 @@ addColumn('transactions', 'side', "TEXT NOT NULL DEFAULT 'front'"); // TrueWalle
 addColumn('transactions', 'slip_ref', 'TEXT'); // เลขอ้างอิงบนสลิป — the same ref on 2+ rows = one slip claimed twice
 addColumn('accounts', 'nickname', 'TEXT');
 addColumn('accounts', 'side', "TEXT NOT NULL DEFAULT 'front'");
+addColumn('accounts', 'txn_type', 'TEXT'); // ประเภทที่ใช้บัญชีนี้: ฝาก | ถอน | ฝาก+ถอน (null = ไม่ระบุ)
 
 /**
  * transactions.result gained 'PENDING' (รอตรวจคลิป). SQLite cannot alter a CHECK constraint, so a database created
@@ -283,6 +285,18 @@ CREATE INDEX IF NOT EXISTS ix_txn_slip_ref   ON transactions(slip_ref) WHERE sli
 `);
 
 export const SIDES = ['front', 'back'];
+/** accounts.txn_type — what the wallet is used for in PEDPRO. */
+export const ACCOUNT_TXN_TYPES = ['ฝาก', 'ถอน', 'ฝาก+ถอน'];
+/** "ฝาก/ถอน", "ถอน+ฝาก", "deposit" … → canonical txn_type; null when empty, throws on anything else. */
+export function normalizeTxnType(v) {
+  const s = String(v ?? '').trim();
+  if (!s) return null;
+  const parts = s.toLowerCase().split(/[\s+/,&]+/).filter(Boolean);
+  const set = new Set(parts.map((p) => (/^(ฝาก|deposit|d|in)$/.test(p) ? 'ฝาก' : /^(ถอน|withdraw|w|out)$/.test(p) ? 'ถอน' : p)));
+  const out = set.has('ฝาก') && set.has('ถอน') ? 'ฝาก+ถอน' : set.size === 1 && (set.has('ฝาก') || set.has('ถอน')) ? [...set][0] : null;
+  if (!out) throw new HttpError(400, `ประเภทบัญชี "${s}" ไม่ถูกต้อง (ใช้ ฝาก / ถอน / ฝาก+ถอน)`);
+  return out;
+}
 
 // Seed the brand list once; never overwrite edits made in Settings.
 const insertBrand = db.prepare(

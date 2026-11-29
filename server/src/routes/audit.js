@@ -79,7 +79,7 @@ auditRouter.put('/rules', requireRole('auditor'), (req, res) => {
 auditRouter.get('/reference', requireRole('viewer'), (_req, res) => {
   res.json({
     brands: db.prepare('SELECT code, name, aliases FROM brands WHERE active = 1 ORDER BY sort, code').all(),
-    accounts: db.prepare('SELECT account_code, brand, wallet, owner, status, note FROM accounts ORDER BY brand, status, account_code').all(),
+    accounts: db.prepare('SELECT account_code, brand, wallet, owner, status, txn_type, note FROM accounts ORDER BY brand, status, account_code').all(),
     rules: db.prepare('SELECT name, condition, result FROM rules ORDER BY sort').all(),
     results: {
       PENDING: 'รอตรวจคลิป — ตรวจ PEDPRO + สลิปแล้ว รอเทียบวิดีโอ Statement (ไม่เปิดเคส)',

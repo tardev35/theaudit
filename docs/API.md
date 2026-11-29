@@ -254,13 +254,14 @@ sheet-sourced rows of that date and never touches manual rows (an incoming row w
 
 ```ts
 type Account = { id, account_code, brand /* may be 'SM / WP' */, wallet, nickname, owner /* full name */,
-                 status /* 'หลัก' | 'สำรอง' | 'ห้ามใช้' */, side: 'front' | 'back', note, updated_at }
+                 status /* 'หลัก' | 'สำรอง' | 'ห้ามใช้' */, txn_type /* 'ฝาก' | 'ถอน' | 'ฝาก+ถอน' | null — what PEDPRO uses the wallet for */,
+                 side: 'front' | 'back', note, updated_at }
 ```
 
 | method | path | body / response |
 |---|---|---|
 | GET | `/accounts?side=` | → `{ rows: Account[] }` |
-| POST | `/accounts` (admin) | `{ account_code, brand, wallet?, nickname?, owner?, status?, side?, note? }` → `Account` (409 if account_code exists) |
+| POST | `/accounts` (admin) | `{ account_code, brand, wallet?, nickname?, owner?, status?, txn_type?, side?, note? }` → `Account` (409 if account_code exists; `txn_type` accepts `ฝาก/ถอน`, `D+W` … and is normalised, 400 otherwise) |
 | PATCH | `/accounts/:id` (admin) | partial → `Account` |
 | DELETE | `/accounts/:id` (admin) | → `{ ok: true }` |
 

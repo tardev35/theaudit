@@ -7,6 +7,8 @@ export const SIDE_META = {
 }
 
 export const ACCOUNT_STATUSES = ['หลัก', 'สำรอง', 'ห้ามใช้']
+/** accounts.txn_type — what the wallet is used for (ตาม PEDPRO จัดการธนาคาร). */
+export const ACCOUNT_TXN_TYPES = ['ฝาก+ถอน', 'ถอน', 'ฝาก']
 
 /** RosterRow.source → how the row got here (shown subtly). */
 export const ROSTER_SOURCE = {
