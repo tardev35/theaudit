@@ -251,9 +251,11 @@ export const DateInput = forwardRef(function DateInput({ className, inputClassNa
         aria-label="เปิดปฏิทิน"
         title="เปิดปฏิทิน"
         disabled={rest.disabled}
-        className="absolute inset-y-0 right-0 flex w-9 items-center justify-center rounded-r-xl text-muted hover:text-fg disabled:opacity-60"
+        className="absolute inset-y-0 right-0 flex w-9 items-center justify-center rounded-r-xl disabled:opacity-60"
       >
-        <CalendarDays className="size-4" aria-hidden />
+        <span className="flex size-6 items-center justify-center rounded-md bg-accent-soft text-accent-ink transition hover:bg-accent/25">
+          <CalendarDays className="size-4" aria-hidden />
+        </span>
       </button>
     </span>
   )
