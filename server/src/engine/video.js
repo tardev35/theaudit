@@ -30,14 +30,18 @@ function run(bin, args, { collect = true, maxBuffer = 512 * 1024 * 1024 } = {}) 
   });
 }
 
+let ffmpegMajor = 0;
 export async function ffmpegAvailable() {
   try {
-    await run(config.ffmpegPath, ['-version']);
+    const out = (await run(config.ffmpegPath, ['-version'])).toString();
+    ffmpegMajor = Number((out.match(/ffmpeg version (?:n)?(\d+)/) || [])[1]) || 0;
     return true;
   } catch {
     return false;
   }
 }
+// ffmpeg ≥ 5.1 renamed -vsync to -fps_mode (and 7+ dropped -vsync); Ubuntu 22.04 ships 4.4
+const vfrArgs = () => (ffmpegMajor && ffmpegMajor < 5 ? ['-vsync', 'vfr'] : ['-fps_mode', 'vfr']);
 
 export async function probe(video) {
   const out = await run(config.ffprobePath, ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,avg_frame_rate:format=duration', '-of', 'json', video]);
@@ -89,7 +93,7 @@ export async function extractFrames(video, outDir, times, g, { prefix = 'f', wid
     const part = idx.slice(b, b + BATCH);
     const pattern = path.join(outDir, `${prefix}_b${b}_%04d.jpg`);
     const select = part.map((i) => `eq(n\\,${i})`).join('+');
-    await run(config.ffmpegPath, ['-v', 'error', '-y', '-i', video, '-vf', `fps=${TRACK_FPS},select='${select}',crop=iw:${g.listH + g.headerMargin}:0:${y0},scale=${width}:-1`, '-fps_mode', 'vfr', '-q:v', '3', pattern], { collect: false });
+    await run(config.ffmpegPath, ['-v', 'error', '-y', '-i', video, '-vf', `fps=${TRACK_FPS},select='${select}',crop=iw:${g.listH + g.headerMargin}:0:${y0},scale=${width}:-1`, ...vfrArgs(), '-q:v', '3', pattern], { collect: false });
     for (const [k, i] of part.entries()) {
       const tmp = path.join(outDir, `${prefix}_b${b}_${String(k + 1).padStart(4, '0')}.jpg`);
       if (!fs.existsSync(tmp)) continue; // past the end of the video
