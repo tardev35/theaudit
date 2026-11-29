@@ -276,6 +276,20 @@ export default function ReportView({ day, mode = 'public', onRowClick, onExtraCl
 
       <Card>
         <CardHeader icon={ListChecks} title="กระทบยอดทุกแหล่ง" subtitle="Reconciliation · จำนวนและยอดจากแต่ละแหล่งต้องตรงกันก่อนจับคู่" />
+        {(s.pedproInMissing || src.slips?.missingByExport > 0) && (
+          <div className="mx-5 mb-3 flex flex-col gap-1.5 rounded-xl border border-crit/30 bg-crit-soft px-4 py-3 text-sm text-fg">
+            {s.pedproInMissing && (
+              <p className="flex items-start gap-2"><TriangleAlert className="mt-0.5 size-4 shrink-0 text-crit-ink" />
+                <span><b>ยังไม่มีข้อมูลเงินเข้าจาก PEDPRO</b> แต่วิดีโอมีเงินเข้า {fmtInt(src.video?.in?.count)} แถว — แท็บ "เงินเข้า" ของรายงานการเงินยังไม่ถูกส่งมา ทุกรายการฝากจึงตกเป็นงานคน ให้ส่ง PEDPRO ใหม่ให้ครบทั้งเงินเข้าและเงินออก แล้วประมวลผลใหม่</span>
+              </p>
+            )}
+            {src.slips?.missingByExport > 0 && (
+              <p className="flex items-start gap-2"><TriangleAlert className="mt-0.5 size-4 shrink-0 text-crit-ink" />
+                <span><b>ไฟล์ Telegram export จบที่ {src.slips.exportCut}</b> — มี {fmtInt(src.slips.missingByExport)} รายการหลังเวลานั้นที่ไม่มีสลิป ให้ export ใหม่หลังรายการสุดท้าย อัปโหลดทับ แล้วประมวลผลใหม่</span>
+              </p>
+            )}
+          </div>
+        )}
         <div className="grid gap-3 px-5 pb-5 md:grid-cols-3">
           <SourceBlock icon={Database} title="PEDPRO" en="back office" lines={[
             ['เงินเข้า', `${fmtInt(src.pedpro?.in?.count)} · ${baht(src.pedpro?.in?.sum)}`],

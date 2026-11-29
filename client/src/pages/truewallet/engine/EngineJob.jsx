@@ -229,6 +229,7 @@ export default function EngineJob() {
   const rows$ = useApi(ready ? `/engine/jobs/${id}/rows` : null)
   const slips$ = useApi(ready ? `/engine/jobs/${id}/evidence?kind=slip` : null)
   const [selected, setSelected] = useState(null)
+  const [showInputs, setShowInputs] = useState(false) // ready job: re-open the inputs card to replace a file and re-run
   const [promptOpen, setPromptOpen] = useState(false)
   const [pasteOpen, setPasteOpen] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
@@ -304,6 +305,7 @@ export default function EngineJob() {
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {job.costThb != null && job.usage?.calls > 0 && <span className="text-xs text-muted">Claude {fmtInt(job.usage.calls)} ครั้ง · ≈ ฿{fmtAmount(job.costThb)} · {job.model}</span>}
           {can.write && busy && <Button size="sm" icon={Square} onClick={() => act(() => api(`/engine/jobs/${id}/cancel`, { method: 'POST', body: {} }), 'ส่งคำสั่งยกเลิกแล้ว')} loading={acting}>ยกเลิก</Button>}
+          {can.write && ready && job.status !== 'confirmed' && <Button size="sm" icon={Database} onClick={() => setShowInputs((v) => !v)}>{showInputs ? 'ซ่อนข้อมูลเข้า' : 'เปลี่ยนไฟล์ / ข้อมูลเข้า'}</Button>}
           {can.write && !busy && job.status !== 'confirmed' && <Button size="sm" variant="primary" icon={Play} disabled={!canRun} onClick={() => act(() => api(`/engine/jobs/${id}/run`, { method: 'POST', body: {} }), 'เริ่มประมวลผลแล้ว')} loading={acting}>{job.status === 'ready' || job.status === 'failed' ? 'ประมวลผลใหม่' : 'เริ่มประมวลผล'}</Button>}
           {can.write && ready && job.status !== 'confirmed' && <Button size="sm" variant="primary" icon={Save} onClick={openConfirm} loading={acting}>บันทึกผลเข้าระบบ</Button>}
           {can.write && ready && <Button size="sm" icon={Share2} onClick={share} loading={acting}>{shareUrl ? 'อัปเดตลิงก์แชร์' : 'แชร์รายงาน'}</Button>}
@@ -322,9 +324,9 @@ export default function EngineJob() {
       {job.status === 'confirmed' && <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-good/30 bg-good-soft px-4 py-3 text-sm text-fg"><Check className="size-4 text-good-ink" />บันทึกผลเข้าระบบแล้วเมื่อ {fmtDateTime(job.confirmed_at)} โดย {job.confirmed_by}{job.batch_id ? ` · รอบนำเข้า #${job.batch_id}` : ''} <Link to={`/truewallet/front/withdraw?brand=${job.brand}&from=${job.job_date}&to=${job.job_date}`} className="ml-auto inline-flex items-center gap-1 text-accent-ink hover:underline">ดูรายการถอน <ExternalLink className="size-3.5" /></Link></div>}
       {shareUrl && <p className="flex flex-wrap items-center gap-2 text-xs text-muted"><Link2 className="size-3.5" />ลิงก์สำหรับแชร์ (ไม่ต้องล็อกอิน): <a href={shareUrl} target="_blank" rel="noreferrer" className="text-accent-ink hover:underline">{shareUrl}</a></p>}
 
-      {!ready && (
+      {(!ready || (showInputs && job.status !== 'confirmed')) && (
         <Card>
-          <CardHeader icon={Database} title="ข้อมูลเข้า 3 อย่าง" subtitle="ครบแล้วกด “เริ่มประมวลผล” · ใช้เวลาประมาณ 5–8 นาทีต่องาน" />
+          <CardHeader icon={Database} title="ข้อมูลเข้า 3 อย่าง" subtitle={ready ? 'อัปโหลดไฟล์ใหม่ทับได้ (เช่น export Telegram ที่ทำหลังรายการสุดท้าย) แล้วกด “ประมวลผลใหม่” — ผลเดิมจะถูกคำนวณใหม่ทั้งหมด' : 'ครบแล้วกด “เริ่มประมวลผล” · ใช้เวลาประมาณ 5–8 นาทีต่องาน'} />
           <div className="grid gap-3 px-5 pb-5 md:grid-cols-3">
             <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-line bg-surface-2 p-4">
               <p className="flex items-center gap-2 text-sm font-semibold text-fg"><Database className="size-4 text-accent-ink" />PEDPRO รายงานการเงิน</p>

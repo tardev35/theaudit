@@ -249,6 +249,7 @@ export function matchJob({ wallet, pedproIn = [], pedproOut = [], video = [], sl
     agree: count((r) => r.agree === 'yes'), human: count((r) => r.agree === 'human'), disagree: count((r) => r.agree === 'no'), found: count((r) => r.agree === 'found'),
     scope: 0, compared: count((r) => !!r.team), lastVideo: lastVideoTxt, foundInVideo: count((r) => r.video), videoRows: video.length,
     exportCut, missingByExport,
+    pedproInMissing: pedproIn.length === 0 && vIn.length > 0, // the เงินเข้า tab of รายงานการเงิน was never sent
   };
   const sources = {
     pedpro: { in: { count: pedproIn.length, sum: sum(pedproIn) }, out: { count: pedproOut.length, sum: sum(pedproOut) } },
