@@ -152,6 +152,7 @@ function PedproPasteModal({ open, onClose, job, onDone }) {
       if (outCount) totals.outCount = Number(outCount)
       const r = await api('/audit/pedpro', { method: 'POST', body: { brand: brand || job.brand, date: job.job_date, wallet: job.wallet, inflow, outflow, totals } })
       toast.success(`บันทึกข้อมูล PEDPRO (${brand || job.brand}) แล้ว · เข้า ${fmtInt(r.in.count)} · ออก ${fmtInt(r.out.count)}`)
+      for (const w of r.warnings || []) toast.error(w)
       onDone()
     } catch (e) {
       toast.error(e.message)

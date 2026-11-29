@@ -468,8 +468,11 @@ export function importPedproApi(body, { actor }) {
     const ins = db.prepare('INSERT INTO pedpro_rows (brand, pedpro_date, wallet, dir, t, username, amount, customer_acct, note, actor) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const r of rows) ins.run(brand, b.date, wallet, r.dir, r.t, r.username, r.amount, r.acct, r.note, actor);
   })();
-  logActivity(actor, 'pedpro.import', { brand, date: b.date, wallet, in: cnt('in'), out: cnt('out'), inSum: sum('in'), outSum: sum('out') });
-  return { brand, date: b.date, wallet, in: { count: cnt('in'), sum: sum('in') }, out: { count: cnt('out'), sum: sum('out') } };
+  // withdrawals whose "บัญชีลูกค้า" is just the (non-phone) username cannot be matched to a slip by number — tell the sender
+  const noAcct = rows.filter((r) => r.dir === 'out' && (!r.acct || r.acct === r.username) && !/^\d{9,12}$/.test(r.username || '')).length;
+  const warnings = noAcct ? [`${noAcct} รายการถอนไม่มีเลขบัญชีลูกค้า (ได้แต่ username) — คัดลอกให้ติดคอลัมน์ "บัญชีลูกค้า" ด้วย ไม่งั้นระบบจับคู่สลิปด้วยเบอร์ไม่ได้`] : [];
+  logActivity(actor, 'pedpro.import', { brand, date: b.date, wallet, in: cnt('in'), out: cnt('out'), inSum: sum('in'), outSum: sum('out'), noAcct });
+  return { brand, date: b.date, wallet, in: { count: cnt('in'), sum: sum('in') }, out: { count: cnt('out'), sum: sum('out') }, noAcct, warnings };
 }
 
 /** PUT /api/audit/accounts — Master Mapping (whitelist). mode 'replace' removes accounts not listed. */
