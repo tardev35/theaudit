@@ -23,6 +23,7 @@ export const engineStatus = () => ({ enabled: engineEnabled() && ffmpegOk === tr
 const queue = [];
 let running = null;
 const cancelled = new Set();
+const controllers = new Map(); // job id → AbortController: cancel kills the running ffmpeg/worker at once
 
 export const getJob = (id) => db.prepare('SELECT * FROM audit_jobs WHERE id = ?').get(id);
 const J = (s, fb = null) => { try { return s ? JSON.parse(s) : fb; } catch { return fb; } };
@@ -53,6 +54,7 @@ export function enqueue(id) {
   const pedpro = db.prepare('SELECT COUNT(*) AS n FROM pedpro_rows WHERE pedpro_date = ? AND wallet = ?').get(job.job_date, job.wallet).n;
   if (!pedpro) throw new HttpError(400, 'ยังไม่มีข้อมูล PEDPRO ของวอลเล็ทนี้ — ให้ Claude in Chrome ส่งเข้า POST /api/audit/pedpro ก่อน');
   cancelled.delete(id);
+  controllers.set(id, new AbortController());
   setStatus(id, 'queued', { error: null });
   setProgress(id, 'queued', 0, 0, 'รอคิว');
   queue.push(id);
@@ -64,12 +66,17 @@ export function cancel(id) {
   if (!job) throw new HttpError(404, 'ไม่พบงาน');
   const qi = queue.indexOf(id);
   if (qi >= 0) { queue.splice(qi, 1); setStatus(id, 'cancelled'); return; }
-  if (job.status === 'processing') cancelled.add(id);
+  if (job.status === 'processing') {
+    cancelled.add(id);
+    controllers.get(id)?.abort(); // stops ffmpeg / the tracking worker immediately; Claude calls stop at the next item
+    setProgress(id, job.step || 'cancel', 0, 0, 'กำลังยกเลิก…');
+  }
 }
 
 function pump() {
   if (running != null || !queue.length) return;
   running = queue.shift();
+  if (!controllers.has(running)) controllers.set(running, new AbortController()); // jobs re-queued on boot
   processJob(running).finally(() => { running = null; pump(); });
 }
 
@@ -107,7 +114,8 @@ async function processJob(id) {
     // 1. frames
     setProgress(id, 'frames', 0, 1, 'วิเคราะห์การเลื่อนของวิดีโอและตัดเฟรม');
     const framesDir = ensureJobDir(id, 'frames');
-    const picked = await pickFrames(video, framesDir, J(job.geometry));
+    const signal = controllers.get(id)?.signal ?? null;
+    const picked = await pickFrames(video, framesDir, J(job.geometry), { signal });
     checkCancel(id);
     const frameFiles = new Map(); // name -> file id
     for (const p of picked.picks) frameFiles.set(p.name, addFile(id, 'frame', path.join('frames', p.name), { mediaType: 'image/jpeg', meta: { t: p.t } }));
@@ -140,7 +148,7 @@ async function processJob(id) {
       const fresh = times.filter((t) => t >= 0 && !have.has(Math.round(t * 10)));
       if (!fresh.length) break;
       setProgress(id, 'seams', 0, fresh.length, `ปิดรอยต่อ ${st.gaps.length} จุด (ดึงเฟรมเพิ่ม ${fresh.length} ภาพ)`);
-      const extra = await extractFrames(video, ensureJobDir(id, 'extra'), fresh, picked.geometry, { prefix: `s${round}` });
+      const extra = await extractFrames(video, ensureJobDir(id, 'extra'), fresh, picked.geometry, { prefix: `s${round}`, signal });
       for (const p of extra) frameFiles.set(p.name, addFile(id, 'frame_extra', path.join('extra', p.name), { mediaType: 'image/jpeg', meta: { t: p.t, why: 'seam' } }));
       await readList(extra, `อ่านเฟรมรอยต่อ (${extra.length} ภาพ)`);
       st = stitch(reads);
@@ -153,7 +161,7 @@ async function processJob(id) {
       const have = new Set(reads.map((r) => Math.round(r.t * 10)));
       const fresh = [...new Set(times.map((t) => Math.round(t * 10)))].filter((k) => !have.has(k)).map((k) => k / 10);
       setProgress(id, 'recover', 0, fresh.length, `กู้ยอดที่ถูกปุ่มลอยบัง ${hidden.length} แถว (ดึงเฟรมเพิ่ม ${fresh.length} ภาพ)`);
-      const extra = await extractFrames(video, ensureJobDir(id, 'extra'), fresh, picked.geometry, { prefix: 'h' });
+      const extra = await extractFrames(video, ensureJobDir(id, 'extra'), fresh, picked.geometry, { prefix: 'h', signal });
       for (const p of extra) frameFiles.set(p.name, addFile(id, 'frame_extra', path.join('extra', p.name), { mediaType: 'image/jpeg', meta: { t: p.t, why: 'hidden' } }));
       const rr = await readList(extra, `อ่านเฟรมกู้ยอด (${extra.length} ภาพ)`);
       applyRecovered(st.rows, rr);
@@ -234,5 +242,6 @@ async function processJob(id) {
     setProgress(id, 'failed', 0, 0, msg);
   } finally {
     cancelled.delete(id);
+    controllers.delete(id);
   }
 }

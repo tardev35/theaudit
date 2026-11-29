@@ -13,9 +13,13 @@ const TRACK_FPS = 10;
 const TRACK_SCALE = 6; // downscale factor for tracking
 const OUT_WIDTH = 640; // JPEG width handed to Claude (≈ 1.2k tokens per frame)
 
-function run(bin, args, { collect = true, maxBuffer = 512 * 1024 * 1024 } = {}) {
+const CANCELLED = () => new HttpError(499, 'ยกเลิกแล้ว');
+
+/** Run ffmpeg/ffprobe; `signal` (AbortSignal) kills the child at once so a cancelled job does not wait for the step to end. */
+function run(bin, args, { collect = true, maxBuffer = 512 * 1024 * 1024, signal = null } = {}) {
+  if (signal?.aborted) return Promise.reject(CANCELLED());
   return new Promise((resolve, reject) => {
-    const p = spawn(bin, args, { windowsHide: true });
+    const p = spawn(bin, args, { windowsHide: true, signal: signal || undefined });
     const out = [], err = [];
     let size = 0;
     p.stdout.on('data', (c) => {
@@ -25,8 +29,8 @@ function run(bin, args, { collect = true, maxBuffer = 512 * 1024 * 1024 } = {}) 
       out.push(c);
     });
     p.stderr.on('data', (c) => err.length < 50 && err.push(c));
-    p.on('error', (e) => reject(e.code === 'ENOENT' ? new HttpError(503, `ไม่พบโปรแกรม ${path.basename(bin)} บนเซิร์ฟเวอร์ (ตั้งค่า FFMPEG_PATH)`) : e));
-    p.on('close', (code) => (code ? reject(new Error(`${path.basename(bin)} exited ${code}: ${Buffer.concat(err).toString().slice(-400)}`)) : resolve(Buffer.concat(out))));
+    p.on('error', (e) => reject(e.name === 'AbortError' ? CANCELLED() : e.code === 'ENOENT' ? new HttpError(503, `ไม่พบโปรแกรม ${path.basename(bin)} บนเซิร์ฟเวอร์ (ตั้งค่า FFMPEG_PATH)`) : e));
+    p.on('close', (code) => (signal?.aborted ? reject(CANCELLED()) : code ? reject(new Error(`${path.basename(bin)} exited ${code}: ${Buffer.concat(err).toString().slice(-400)}`)) : resolve(Buffer.concat(out))));
   });
 }
 
@@ -62,18 +66,22 @@ export function defaultGeometry(width, height) {
   };
 }
 
-function decodeTrack(video, g) {
+function decodeTrack(video, g, signal) {
   const W = Math.round(g.trackW / TRACK_SCALE), H = Math.round(g.listH / TRACK_SCALE);
-  return run(config.ffmpegPath, ['-v', 'error', '-i', video, '-vf', `fps=${TRACK_FPS},crop=${g.trackW}:${g.listH}:0:${g.listY},scale=${W}:${H},format=gray`, '-f', 'rawvideo', '-'])
+  return run(config.ffmpegPath, ['-v', 'error', '-i', video, '-vf', `fps=${TRACK_FPS},crop=${g.trackW}:${g.listH}:0:${g.listY},scale=${W}:${H},format=gray`, '-f', 'rawvideo', '-'], { signal })
     .then((buf) => ({ buf, W, H }));
 }
 
-function track(buf, W, H) {
+function track(buf, W, H, signal) {
+  if (signal?.aborted) return Promise.reject(CANCELLED());
   return new Promise((resolve, reject) => {
     const w = new Worker(new URL('./track-worker.js', import.meta.url), { workerData: { buf, W, H, fps: TRACK_FPS } });
-    w.once('message', (m) => { resolve(m); w.terminate(); });
-    w.once('error', reject);
-    w.once('exit', (code) => code && reject(new Error(`track worker exited ${code}`)));
+    const onAbort = () => { w.terminate(); reject(CANCELLED()); };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const done = () => signal?.removeEventListener('abort', onAbort);
+    w.once('message', (m) => { done(); resolve(m); w.terminate(); });
+    w.once('error', (e) => { done(); reject(e); });
+    w.once('exit', (code) => { done(); if (code && !signal?.aborted) reject(new Error(`track worker exited ${code}`)); });
   });
 }
 
@@ -81,7 +89,7 @@ function track(buf, W, H) {
  * Extract the list area of the video at the given times (quantised to 0.1 s) as JPEGs in one ffmpeg pass.
  * Returns [{ t, file }] in time order. `prefix` separates the first pass ('f') from repairs ('x').
  */
-export async function extractFrames(video, outDir, times, g, { prefix = 'f', width = OUT_WIDTH } = {}) {
+export async function extractFrames(video, outDir, times, g, { prefix = 'f', width = OUT_WIDTH, signal = null } = {}) {
   const idx = [...new Set(times.map((t) => Math.max(0, Math.round(t * TRACK_FPS))))].sort((a, b) => a - b);
   if (!idx.length) return [];
   fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
@@ -93,7 +101,7 @@ export async function extractFrames(video, outDir, times, g, { prefix = 'f', wid
     const part = idx.slice(b, b + BATCH);
     const pattern = path.join(outDir, `${prefix}_b${b}_%04d.jpg`);
     const select = part.map((i) => `eq(n\\,${i})`).join('+');
-    await run(config.ffmpegPath, ['-v', 'error', '-y', '-i', video, '-vf', `fps=${TRACK_FPS},select='${select}',crop=iw:${g.listH + g.headerMargin}:0:${y0},scale=${width}:-1`, ...vfrArgs(), '-q:v', '3', pattern], { collect: false });
+    await run(config.ffmpegPath, ['-v', 'error', '-y', '-i', video, '-vf', `fps=${TRACK_FPS},select='${select}',crop=iw:${g.listH + g.headerMargin}:0:${y0},scale=${width}:-1`, ...vfrArgs(), '-q:v', '3', pattern], { collect: false, signal });
     for (const [k, i] of part.entries()) {
       const tmp = path.join(outDir, `${prefix}_b${b}_${String(k + 1).padStart(4, '0')}.jpg`);
       if (!fs.existsSync(tmp)) continue; // past the end of the video
@@ -110,14 +118,14 @@ export async function extractFrames(video, outDir, times, g, { prefix = 'f', wid
  * First pass: track the scroll and export the picked frames.
  * Returns { info, geometry, picks: [{t, file, name}], tracking: {frames, totalScroll, backwards} }.
  */
-export async function pickFrames(video, outDir, geometryOverride) {
+export async function pickFrames(video, outDir, geometryOverride, { signal = null } = {}) {
   const info = await probe(video);
   if (!info.width || info.duration <= 0) throw new HttpError(400, 'วิดีโอไม่มีภาพหรือความยาวเป็น 0');
   if (info.duration > 1800) throw new HttpError(400, 'วิดีโอยาวเกิน 30 นาที — ตัดเป็นช่วงสั้นลง');
   const g = { ...defaultGeometry(info.width, info.height), ...(geometryOverride || {}) };
-  const { buf, W, H } = await decodeTrack(video, g);
-  const tracking = await track(buf, W, H);
-  const picks = await extractFrames(video, outDir, tracking.picks.map((p) => p.t), g, { prefix: 'f' });
+  const { buf, W, H } = await decodeTrack(video, g, signal);
+  const tracking = await track(buf, W, H, signal);
+  const picks = await extractFrames(video, outDir, tracking.picks.map((p) => p.t), g, { prefix: 'f', signal });
   return { info, geometry: g, picks, tracking: { frames: tracking.frames, totalScroll: tracking.totalScroll * TRACK_SCALE, backwards: tracking.backwards } };
 }
 

@@ -221,6 +221,7 @@ engineRouter.post('/jobs/:id/run', requireRole('auditor'), (req, res) => {
 engineRouter.post('/jobs/:id/cancel', requireRole('auditor'), (req, res) => {
   const job = mustJob(req.params.id);
   cancel(job.id);
+  logActivity(req.user.username, 'engine.cancel', { job: job.id, status: job.status, step: job.step });
   res.json(fullView(getJob(job.id)));
 });
 
