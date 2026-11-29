@@ -161,6 +161,8 @@ export default function AccountsRegister({ initialBrand }) {
   const toast = useToast()
   const resolve = useMemo(() => makeBrandResolver(brands), [brands])
   const order = useMemo(() => brandOrder(brands), [brands])
+  // ชื่อที่สองของแบรนด์ (เช่น TD → TDD ตาม PEDPRO) แสดงต่อท้ายป้ายรหัส
+  const brandName = useMemo(() => Object.fromEntries((brands || []).filter((b) => b.name && b.name !== b.code).map((b) => [b.code, b.name])), [brands])
   const { data, error, initial, refreshing, reload } = useApi('/accounts')
   const [q, setQ] = useState('')
   const [brand, setBrand] = useState(initialBrand || '')
@@ -277,7 +279,14 @@ export default function AccountsRegister({ initialBrand }) {
                 <tr key={a.id} className="hover:bg-surface-2">
                   <td className={TD}>
                     <span className="flex flex-wrap gap-1" title={a.brand}>
-                      {a._brands.length ? a._brands.map((b) => <BrandTag key={b} code={b} />) : <span className="text-subtle">–</span>}
+                      {a._brands.length
+                        ? a._brands.map((b) => (
+                            <span key={b} className="inline-flex items-center gap-1">
+                              <BrandTag code={b} />
+                              {brandName[b] && <span className="text-[11px] text-muted">{brandName[b]}</span>}
+                            </span>
+                          ))
+                        : <span className="text-subtle">–</span>}
                     </span>
                   </td>
                   <td className={cx(TD, 'max-w-[260px] font-medium')}>
