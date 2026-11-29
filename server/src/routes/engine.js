@@ -112,29 +112,68 @@ engineRouter.put('/jobs/:id/video', requireRole('auditor'), async (req, res) => 
   res.json(fullView(getJob(job.id)));
 });
 
+/** Register export.zip of a job, then find the brand's topic now so the user can correct it before processing. */
+async function attachExport(job, { size, meta }) {
+  replaceFile(job.id, 'export', 'export.zip', { mediaType: 'application/zip', size, meta });
+  try {
+    const insp = await inspectExport(absPath(job.id, 'export.zip'));
+    const nick = db.prepare('SELECT nickname, full_name FROM roster WHERE roster_date = ? AND brand = ?').all(job.job_date, job.brand).flatMap((r) => [r.nickname, r.full_name]);
+    const brand = db.prepare('SELECT code, aliases FROM brands WHERE code = ?').get(job.brand);
+    const pick = pickTopic(insp.topics, [brand?.code, ...(brand?.aliases || '').split(','), job.wallet, ...nick]);
+    const lastMessage = insp.topics.reduce((m, t) => (t.last && (!m || t.last > m) ? t.last : m), null);
+    db.prepare("UPDATE audit_jobs SET telegram_topic = ?, status = 'created', progress = ?, updated_at = datetime('now','localtime') WHERE id = ?")
+      .run(pick.topicId == null ? null : String(pick.topicId), JSON.stringify({ step: 'topic', needsTopic: pick.topicId == null, candidates: pick.candidates, message: pick.topicId == null ? 'เลือกห้องของแบรนด์ใน export' : `เลือกห้อง ${pick.topicId} อัตโนมัติ` }), job.id);
+    if (lastMessage) db.prepare("UPDATE job_files SET meta = json_set(COALESCE(meta, '{}'), '$.lastMessage', ?) WHERE job_id = ? AND kind = 'export'").run(lastMessage, job.id);
+    return { format: insp.format, messages: insp.messages.length, candidates: pick.candidates, auto: pick.topicId, lastMessage };
+  } catch (e) {
+    fs.rmSync(absPath(job.id, 'export.zip'), { force: true });
+    db.prepare("DELETE FROM job_files WHERE job_id = ? AND kind = 'export'").run(job.id);
+    throw e instanceof HttpError ? e : new HttpError(400, `อ่านไฟล์ zip ไม่ได้: ${e.message}`);
+  }
+}
+
 engineRouter.put('/jobs/:id/export', requireRole('auditor'), async (req, res) => {
   const job = mustJob(req.params.id);
   uploadable(job);
   const name = nameParam(req);
   const { done, size } = await receive(req, absPath(job.id, 'export.zip'), MAX_EXPORT);
   if (!done) return res.json({ partial: true, size });
-  replaceFile(job.id, 'export', 'export.zip', { mediaType: 'application/zip', size, meta: { name } });
-  // find the brand's topic now so the user can correct it before processing
-  let topics = null;
-  try {
-    const insp = await inspectExport(absPath(job.id, 'export.zip'));
-    const nick = db.prepare('SELECT nickname, full_name FROM roster WHERE roster_date = ? AND brand = ?').all(job.job_date, job.brand).flatMap((r) => [r.nickname, r.full_name]);
-    const brand = db.prepare('SELECT code, aliases FROM brands WHERE code = ?').get(job.brand);
-    const pick = pickTopic(insp.topics, [brand?.code, ...(brand?.aliases || '').split(','), job.wallet, ...nick]);
-    topics = { format: insp.format, messages: insp.messages.length, candidates: pick.candidates, auto: pick.topicId };
-    db.prepare("UPDATE audit_jobs SET telegram_topic = ?, status = 'created', progress = ?, updated_at = datetime('now','localtime') WHERE id = ?")
-      .run(pick.topicId == null ? null : String(pick.topicId), JSON.stringify({ step: 'topic', needsTopic: pick.topicId == null, candidates: pick.candidates, message: pick.topicId == null ? 'เลือกห้องของแบรนด์ใน export' : `เลือกห้อง ${pick.topicId} อัตโนมัติ` }), job.id);
-  } catch (e) {
-    fs.rmSync(absPath(job.id, 'export.zip'), { force: true });
-    db.prepare("DELETE FROM job_files WHERE job_id = ? AND kind = 'export'").run(job.id);
-    throw e instanceof HttpError ? e : new HttpError(400, `อ่านไฟล์ zip ไม่ได้: ${e.message}`);
-  }
+  const topics = await attachExport(job, { size, meta: { name } });
   logActivity(req.user.username, 'engine.upload', { job: job.id, kind: 'export', size, topic: topics?.auto ?? null });
+  res.json({ ...fullView(getJob(job.id)), topics });
+});
+
+/** Telegram exports already uploaded to other jobs around a date — one export of the whole group serves every brand of that day. */
+engineRouter.get('/exports', (req, res) => {
+  const date = dateParam(req.query.date, 'date');
+  if (!date) throw new HttpError(400, 'ต้องระบุ date');
+  const except = intParam(req.query.except, 0, { min: 0 });
+  const rows = db.prepare(
+    `SELECT f.job_id, f.size, f.meta, f.created_at, j.brand, j.job_date, j.wallet
+     FROM job_files f JOIN audit_jobs j ON j.id = f.job_id
+     WHERE f.kind = 'export' AND j.id <> ? AND j.job_date BETWEEN date(?, '-1 day') AND date(?, '+1 day')
+     ORDER BY f.created_at DESC`,
+  ).all(except, date, date)
+    .filter((r) => fs.existsSync(absPath(r.job_id, 'export.zip')))
+    .map((r) => { const m = J(r.meta) || {}; return { jobId: r.job_id, brand: r.brand, jobDate: r.job_date, wallet: r.wallet, name: m.name || null, lastMessage: m.lastMessage || null, size: r.size, uploadedAt: r.created_at }; });
+  res.json({ rows });
+});
+
+engineRouter.post('/jobs/:id/export/reuse', requireRole('auditor'), async (req, res) => {
+  const job = mustJob(req.params.id);
+  uploadable(job);
+  const fromId = intParam(req.body?.fromJobId, 0, { min: 0 });
+  const src = fromId ? fileOf(fromId, 'export') : null;
+  if (!src || fromId === job.id) throw new HttpError(404, 'ไม่พบไฟล์ export ของงานนั้น');
+  const srcPath = absPath(fromId, src.path);
+  if (!fs.existsSync(srcPath)) throw new HttpError(404, 'ไฟล์ export ของงานนั้นถูกลบไปแล้ว');
+  ensureJobDir(job.id);
+  const dest = absPath(job.id, 'export.zip');
+  fs.rmSync(dest, { force: true });
+  try { fs.linkSync(srcPath, dest); } catch { fs.copyFileSync(srcPath, dest); } // hard link = no extra disk; survives deleting the other job
+  const meta = J(src.meta) || {};
+  const topics = await attachExport(job, { size: src.size, meta: { name: meta.name || null, fromJob: fromId } });
+  logActivity(req.user.username, 'engine.upload', { job: job.id, kind: 'export', size: src.size, fromJob: fromId, topic: topics?.auto ?? null });
   res.json({ ...fullView(getJob(job.id)), topics });
 });
 

@@ -342,7 +342,10 @@ normal Audit API import (`source = 'engine'`). Server modules: `server/src/engin
 - `GET /jobs/:id` → job `{ …, progress, usage, summary, files: { video, export }, pedpro: { in, out, receivedAt }, costThb, engine }`
 - `PATCH /jobs/:id { shift?, account_code?, geometry? }` · `DELETE /jobs/:id` (confirmed jobs: admin only; transactions stay)
 - `PUT /jobs/:id/video` / `PUT /jobs/:id/export?filename=` — raw body streamed to disk (1 GB / 1.5 GB cap). The export upload parses the zip at once and
-  returns `topics: { format, candidates: [{ id, photos, messages, score, samples }], auto }`; `POST /jobs/:id/topic { topic }` picks one.
+  returns `topics: { format, candidates: [{ id, photos, messages, score, samples }], auto, lastMessage }`; `POST /jobs/:id/topic { topic }` picks one.
+- `GET /exports?date=YYYY-MM-DD&except=<jobId>` → `{ rows: [{ jobId, brand, jobDate, wallet, name, lastMessage, size, uploadedAt }] }` — exports already
+  uploaded to jobs of that day ±1; `POST /jobs/:id/export/reuse { fromJobId }` hard-links that zip into this job (same response as the upload).
+  One export of the whole Telegram group serves every brand of the day.
 - `POST /jobs/:id/run` (needs video + export + PEDPRO rows + topic) · `POST /jobs/:id/cancel`
   Status: `created → queued → processing → ready → confirmed` (`failed` / `cancelled`). `progress = { step, done, total, message }`,
   steps `frames, read_frames, seams, recover, slips, match`.

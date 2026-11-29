@@ -20,7 +20,46 @@ import { pedproPrompt } from './prompt'
 const STEP_TH = { frames: 'ตัดเฟรมวิดีโอ', read_frames: 'อ่านเฟรม', seams: 'ปิดรอยต่อ', recover: 'กู้ยอดที่ถูกบัง', slips: 'อ่านสลิป', match: 'จับคู่', ready: 'พร้อมรีวิว', queued: 'รอคิว', topic: 'เลือกห้อง' }
 const fmtBytes = (n) => (n == null ? '' : n > 1e9 ? `${(n / 1e9).toFixed(2)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round(n / 1e3)} KB`)
 
-function UploadBox({ icon: Icon, title, hint, accept, current, onUpload, disabled }) {
+/** Pick a Telegram export already uploaded to another job of the same day instead of uploading the same zip again. */
+function ReuseExport({ job, disabled, onDone }) {
+  const toast = useToast()
+  const list$ = useApi(`/engine/exports?date=${job.job_date}&except=${job.id}`)
+  const rows = list$.data?.rows || []
+  const [pick, setPick] = useState('')
+  const [busy, setBusy] = useState(false)
+  if (!rows.length) return null
+  const apply = async () => {
+    if (!pick) return
+    setBusy(true)
+    try {
+      const r = await api(`/engine/jobs/${job.id}/export/reuse`, { method: 'POST', body: { fromJobId: Number(pick) } })
+      toast.success(r?.topics?.auto != null ? `ใช้ไฟล์จากงาน #${pick} แล้ว · พบห้องของแบรนด์ (ห้อง ${r.topics.auto})` : `ใช้ไฟล์จากงาน #${pick} แล้ว — เลือกห้องของแบรนด์ก่อนเริ่ม`)
+      onDone()
+    } catch (e) {
+      toast.error(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="mt-1 flex flex-col gap-1.5 border-t border-line pt-2">
+      <p className="text-xs text-muted">หรือใช้ไฟล์ที่อัปโหลดไว้แล้วในงานอื่นของวันเดียวกัน (export ทั้งกลุ่ม 1 ไฟล์ใช้ได้ทุกแบรนด์)</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Select value={pick} onChange={(e) => setPick(e.target.value)} className="min-w-[220px] flex-1 text-xs" aria-label="เลือกไฟล์ export จากงานอื่น" disabled={disabled || busy}>
+          <option value="">— เลือกไฟล์จากงานอื่น —</option>
+          {rows.map((r) => (
+            <option key={r.jobId} value={r.jobId}>
+              งาน #{r.jobId} {r.brand} *{r.wallet} · {r.name || 'export.zip'} · {fmtBytes(r.size)}{r.lastMessage ? ` · ข้อความล่าสุด ${String(r.lastMessage).slice(11, 16)}` : ''}
+            </option>
+          ))}
+        </Select>
+        <Button size="sm" icon={Link2} disabled={!pick || disabled} loading={busy} onClick={apply}>ใช้ไฟล์นี้</Button>
+      </div>
+    </div>
+  )
+}
+
+function UploadBox({ icon: Icon, title, hint, accept, current, onUpload, disabled, children }) {
   const inputRef = useRef(null)
   const [progress, setProgress] = useState(null)
   const [err, setErr] = useState(null)
@@ -51,6 +90,7 @@ function UploadBox({ icon: Icon, title, hint, accept, current, onUpload, disable
       )}
       {progress != null && <p className="text-xs text-muted">{progress >= 1 ? 'กำลังตรวจไฟล์บนเซิร์ฟเวอร์…' : `กำลังอัปโหลด ${Math.round(progress * 100)}%`}</p>}
       {err && <p className="text-xs text-crit-ink">{err}</p>}
+      {children}
       <input ref={inputRef} type="file" accept={accept} className="hidden" onChange={(e) => { start(e.target.files?.[0]); e.target.value = '' }} />
     </div>
   )
@@ -132,6 +172,12 @@ function PedproPasteModal({ open, onClose, job, onDone }) {
         {box('แท็บ เงินเข้า', inText, setInText, inflow, inCount, setInCount)}
         {box('แท็บ เงินออก', outText, setOutText, outflow, outCount, setOutCount)}
       </div>
+      {!inflow.length && outflow.length > 0 && (
+        <p className="mt-3 flex items-start gap-2 rounded-xl border border-warn/40 bg-warn-soft px-3 py-2 text-xs text-fg">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn-ink" />
+          <span>แท็บ <b>เงินเข้า</b> ยังว่าง — ถ้าวอลเล็ทนี้รับฝากด้วย ให้วางแท็บเงินเข้าก่อนบันทึก ไม่งั้นรายการฝากทุกแถวในคลิปจะตกเป็นงานคน (บันทึกเฉพาะเงินออกได้ถ้าวอลเล็ทนี้ใช้ถอนอย่างเดียว)</span>
+        </p>
+      )}
     </Modal>
   )
 }
@@ -341,7 +387,9 @@ export default function EngineJob() {
               </div>
             </div>
             <UploadBox icon={Film} title="วิดีโอ Statement" hint="คลิปที่พนักงานอัดหน้ารายการโอน/รับของวอลเล็ทนี้ (mp4/mov, ไม่เกิน 1 GB)" accept="video/*,.mp4,.mov" current={job.files?.video} onUpload={upload('video')} disabled={!can.write || busy} />
-            <UploadBox icon={FileArchive} title="Export ของ Telegram (zip)" hint="Telegram Desktop → Export chat history ของกลุ่มสลิป ติ๊ก Photos (JSON หรือ HTML) → บีบอัดทั้งโฟลเดอร์เป็น zip" accept=".zip,application/zip" current={job.files?.export} onUpload={upload('export')} disabled={!can.write || busy} />
+            <UploadBox icon={FileArchive} title="Export ของ Telegram (zip)" hint="Telegram Desktop → Export chat history ของกลุ่มสลิป ติ๊ก Photos (JSON หรือ HTML) → บีบอัดทั้งโฟลเดอร์เป็น zip · ทำ export หลังรายการสุดท้ายของกะ" accept=".zip,application/zip" current={job.files?.export} onUpload={upload('export')} disabled={!can.write || busy}>
+              {can.write && <ReuseExport job={job} disabled={busy} onDone={() => job$.reload()} />}
+            </UploadBox>
           </div>
           {job.files?.export && (p.candidates?.length > 0) && (
             <div className="border-t border-line px-5 py-4">
