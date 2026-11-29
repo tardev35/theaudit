@@ -16,6 +16,7 @@ import { useToast } from '../../../lib/toast'
 import { useApi } from '../../../lib/useApi'
 import { StatusBadge } from './EngineJobs'
 import { pedproPrompt } from './prompt'
+import { parsePedproPaste, rowsWithoutAcct } from './pedpro-paste'
 
 const STEP_TH = { frames: 'ตัดเฟรมวิดีโอ', read_frames: 'อ่านเฟรม', seams: 'ปิดรอยต่อ', recover: 'กู้ยอดที่ถูกบัง', slips: 'อ่านสลิป', match: 'จับคู่', ready: 'พร้อมรีวิว', queued: 'รอคิว', topic: 'เลือกห้อง' }
 const fmtBytes = (n) => (n == null ? '' : n > 1e9 ? `${(n / 1e9).toFixed(2)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round(n / 1e3)} KB`)
@@ -131,20 +132,6 @@ function PromptModal({ open, onClose, job }) {
   )
 }
 
-// A copied PEDPRO table row: "28/11/2026 17:29<TAB>0962174826<TAB>−750.00<TAB>โอนมือ<TAB>TRUEW 0962174826" (tabs or spaces)
-const PEDPRO_LINE = /(\d{1,2}\/\d{1,2}\/\d{4})\s+(\d{1,2}:\d{2})\s+(\S+)\s+([−\-+]?\s?[\d,]+(?:\.\d{1,2})?)\s+(\S+)\s*(?:TRUEW\s*)?([0-9A-Za-z\- ]{4,})?/
-function parsePedproPaste(text) {
-  const rows = []
-  for (const line of String(text || '').split(/\r?\n/)) {
-    const m = line.match(PEDPRO_LINE)
-    if (!m) continue
-    const amount = Number(m[4].replace(/[^0-9.]/g, ''))
-    if (!Number.isFinite(amount) || !amount) continue
-    rows.push([m[2].padStart(5, '0'), m[3], amount, (m[6] || '').trim().split(/\s{2,}/)[0] || m[3]])
-  }
-  return rows
-}
-
 /** Fallback when nobody has Claude in Chrome: copy the PEDPRO table page by page and paste it here. */
 function PedproPasteModal({ open, onClose, job, onDone }) {
   const toast = useToast()
@@ -174,7 +161,7 @@ function PedproPasteModal({ open, onClose, job, onDone }) {
   }
   const box = (label, text, setText, rows, count, setCount) => (
     <div className="grid gap-2">
-      <Field label={label} hint={`อ่านได้ ${fmtInt(rows.length)} แถว · รวม ${baht(sum(rows))}`}>
+      <Field label={label} hint={`อ่านได้ ${fmtInt(rows.length)} แถว · รวม ${baht(sum(rows))}${rowsWithoutAcct(rows) ? ` · ⚠ ไม่มีเลขบัญชีลูกค้า ${fmtInt(rowsWithoutAcct(rows))} แถว — คัดลอกให้ติดคอลัมน์ "บัญชีลูกค้า" ด้วย ไม่งั้นจับคู่สลิปไม่ได้` : ''}`}>
         <Textarea rows={7} value={text} onChange={(e) => setText(e.target.value)} placeholder={'วางได้หลายครั้ง (หน้าละครั้ง) เช่น\n28/11/2026 17:29\t0962174826\t−750.00\tโอนมือ\tTRUEW 0962174826'} className="font-mono text-xs" />
       </Field>
       <Field label="“ทั้งหมด N รายการ” ที่หน้าเว็บบอก" hint="ใส่เพื่อให้ระบบเช็คว่าวางครบทุกหน้า">

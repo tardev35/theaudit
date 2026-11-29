@@ -85,6 +85,14 @@ export function matchJob({ wallet, pedproIn = [], pedproOut = [], video = [], sl
   };
   assignVideo(wd.filter((w) => w.slip && w.slip.sender4 === W4));
   assignVideo(wd.filter((w) => !w.slip || w.slip.sender4 !== W4));
+  // second chance: PEDPRO gave no usable customer number (non-phone username, account column missing) but the video line
+  // names the recipient — accept an unused slip of this wallet whose recipient name and amount match that video line
+  for (const w of wd) {
+    if (w.slip || !w.video || w.videoHidden || !w.video.name) continue;
+    const c = S.filter((s) => !s.used && s.sender4 === W4 && amtEq(s.amount, w.amount) && nameSim(s.recipient_name, w.video.name) === 2)
+      .map((s) => ({ s, dt: s.t - w.video.t })).filter((x) => Math.abs(x.dt) <= 3).sort((a, b) => Math.abs(a.dt) - Math.abs(b.dt))[0];
+    if (c) { c.s.used = true; w.slip = c.s; w.slipBy = 'video-name'; w.name ||= c.s.recipient_name || null; }
+  }
 
   const rows = [];
   for (const w of wd) {
