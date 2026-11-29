@@ -1,5 +1,5 @@
-import { forwardRef, useId } from 'react'
-import { ChevronLeft, ChevronRight, Inbox, LoaderCircle, OctagonX, RefreshCw } from 'lucide-react'
+import { forwardRef, useId, useRef } from 'react'
+import { CalendarDays, ChevronLeft, ChevronRight, Inbox, LoaderCircle, OctagonX, RefreshCw } from 'lucide-react'
 import { fmtInt } from '../../lib/format'
 
 export const cx = (...xs) => xs.filter(Boolean).join(' ')
@@ -214,6 +214,49 @@ const hasWidth = (c) => /(^|\s)w-/.test(c || '')
 
 export const Input = forwardRef(function Input({ className, ...rest }, ref) {
   return <input ref={ref} className={cx(inputCls, !hasWidth(className) && 'w-full', className)} {...rest} />
+})
+
+/**
+ * <input type="date"> with an explicit calendar button. The native indicator is tiny and nearly invisible on the dark
+ * theme, so the button opens the picker with showPicker() (Chrome/Edge/Safari 16+); browsers without it just focus the field.
+ */
+export const DateInput = forwardRef(function DateInput({ className, inputClassName, ...rest }, ref) {
+  const inner = useRef(null)
+  const setRef = (el) => {
+    inner.current = el
+    if (typeof ref === 'function') ref(el)
+    else if (ref) ref.current = el
+  }
+  const openPicker = () => {
+    const el = inner.current
+    if (!el || el.disabled) return
+    try {
+      el.showPicker()
+    } catch {
+      el.focus()
+    }
+  }
+  return (
+    <span className={cx('relative inline-flex', !hasWidth(className) && 'w-full', className)}>
+      <input
+        ref={setRef}
+        type="date"
+        className={cx(inputCls, 'w-full pr-9 tabular-nums [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-y-0 [&::-webkit-calendar-picker-indicator]:right-0 [&::-webkit-calendar-picker-indicator]:w-9 [&::-webkit-calendar-picker-indicator]:opacity-0', inputClassName)}
+        {...rest}
+      />
+      <button
+        type="button"
+        onClick={openPicker}
+        tabIndex={-1}
+        aria-label="เปิดปฏิทิน"
+        title="เปิดปฏิทิน"
+        disabled={rest.disabled}
+        className="absolute inset-y-0 right-0 flex w-9 items-center justify-center rounded-r-xl text-muted hover:text-fg disabled:opacity-60"
+      >
+        <CalendarDays className="size-4" aria-hidden />
+      </button>
+    </span>
+  )
 })
 
 export const Textarea = forwardRef(function Textarea({ className, ...rest }, ref) {

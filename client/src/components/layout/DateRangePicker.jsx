@@ -5,7 +5,7 @@ import { datePresets } from '../../lib/dates'
 import { useFilters } from '../../lib/filters'
 import { fmtRange } from '../../lib/format'
 import { Popover } from '../ui/overlay'
-import { Button, cx, inputCls } from '../ui/ui'
+import { Button, DateInput, cx } from '../ui/ui'
 
 function CustomRange({ from, to, onApply }) {
   const [a, setA] = useState(from)
@@ -23,12 +23,12 @@ function CustomRange({ from, to, onApply }) {
       <div className="flex items-center gap-2">
         <label className="flex-1">
           <span className="sr-only">ตั้งแต่วันที่</span>
-          <input type="date" value={a} max={b || undefined} onChange={(e) => setA(e.target.value)} className={cx(inputCls, 'h-8 w-full px-2 text-xs tabular-nums')} />
+          <DateInput value={a} max={b || undefined} onChange={(e) => setA(e.target.value)} inputClassName="h-8 pl-2 text-xs" />
         </label>
         <span className="text-xs text-muted">ถึง</span>
         <label className="flex-1">
           <span className="sr-only">ถึงวันที่</span>
-          <input type="date" value={b} min={a || undefined} onChange={(e) => setB(e.target.value)} className={cx(inputCls, 'h-8 w-full px-2 text-xs tabular-nums')} />
+          <DateInput value={b} min={a || undefined} onChange={(e) => setB(e.target.value)} inputClassName="h-8 pl-2 text-xs" />
         </label>
       </div>
       {a && b && a > b && <p className="mt-1.5 text-xs text-crit-ink">วันเริ่มต้นต้องไม่เกินวันสิ้นสุด</p>}

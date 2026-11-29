@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Bot, CircleCheck, CircleX, Clock, Hourglass, LoaderCircle, Plus, RefreshCw, Sparkles, TriangleAlert } from 'lucide-react'
 import { Modal } from '../../../components/ui/overlay'
-import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, Field, Input, LoadingBlock, Select, Stale, cx } from '../../../components/ui/ui'
+import { Badge, Button, Card, CardHeader, DateInput, EmptyState, ErrorBanner, Field, Input, LoadingBlock, Select, Stale, cx } from '../../../components/ui/ui'
 import { BrandTag } from '../../../components/ui/badges'
 import { api } from '../../../lib/api'
 import { useAuth } from '../../../lib/auth'
@@ -88,7 +88,7 @@ function CreateJobModal({ open, onClose, onCreated }) {
             </Select>
           </Field>
           <Field label="วันที่" htmlFor="ej-date">
-            <Input id="ej-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+            <DateInput id="ej-date" value={date} onChange={(e) => setDate(e.target.value)} required />
           </Field>
         </div>
         <Field label="วอลเล็ท (4 ตัวท้าย)" htmlFor="ej-wallet" hint={options.length ? 'เลือกจากทะเบียนบัญชีของวันนั้น หรือพิมพ์เลข 4 ตัวท้ายเอง' : 'ยังไม่มีทะเบียนบัญชีของแบรนด์นี้ในวันนั้น — พิมพ์เลข 4 ตัวท้ายของวอลเล็ท'}>

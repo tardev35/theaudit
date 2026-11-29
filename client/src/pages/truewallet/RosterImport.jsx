@@ -6,7 +6,7 @@ import {
   ArrowLeft, ClipboardPaste, FileSpreadsheet, ImageUp, Save, ShieldAlert, ShieldCheck, ShieldX, Sparkles, Trash2, TriangleAlert, Upload,
 } from 'lucide-react'
 import { Modal } from '../../components/ui/overlay'
-import { Badge, Button, Field, Input, SegmentedControl, Select, Textarea, cx } from '../../components/ui/ui'
+import { Badge, Button, DateInput, Field, Input, SegmentedControl, Select, Textarea, cx } from '../../components/ui/ui'
 import { api } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { fmtDate, fmtInt } from '../../lib/format'
@@ -252,7 +252,7 @@ export default function RosterImport({ open, onClose, date, onDone }) {
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-3">
         <Field label="วันที่ของทะเบียน" className="w-44">
-          <Input type="date" value={target.date || ''} onChange={(e) => setTarget((t) => ({ ...t, date: e.target.value }))} />
+          <DateInput value={target.date || ''} onChange={(e) => setTarget((t) => ({ ...t, date: e.target.value }))} />
         </Field>
         <Field label="กะ / ช่วงเวลา" className="w-40">
           <Input value={target.shift} onChange={(e) => setTarget((t) => ({ ...t, shift: e.target.value }))} placeholder="07:00–19:00" />

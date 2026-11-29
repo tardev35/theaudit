@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import Papa from 'papaparse'
 import { ClipboardPaste, Copy, FileSpreadsheet, FlaskConical, Link2, RefreshCw, Terminal, Upload, X } from 'lucide-react'
 import ImportResultView from '../components/ImportResultView'
-import { Button, Card, CardHeader, Field, Input, Select, Tabs, Textarea, cx } from '../components/ui/ui'
+import { Button, Card, CardHeader, DateInput, Field, Input, Select, Tabs, Textarea, cx } from '../components/ui/ui'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { fmtDateTime, fmtInt } from '../lib/format'
@@ -266,7 +266,7 @@ function PastePanel() {
           </Select>
         </Field>
         <Field label="วันที่ตรวจสอบ (ไม่บังคับ)" htmlFor="paste-date" hint="ใช้เมื่อเวลาในข้อมูลไม่มีวันที่">
-          <Input id="paste-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <DateInput id="paste-date" value={date} onChange={(e) => setDate(e.target.value)} />
         </Field>
         <Field label="ชื่อแหล่งข้อมูล (ไม่บังคับ)" htmlFor="paste-name" hint="เช่น SF 21-11 กะเช้า">
           <Input id="paste-name" value={sourceName} onChange={(e) => setSourceName(e.target.value)} />
