@@ -31,10 +31,11 @@ export async function checkTools() {
   ffmpegOk = await ffmpegAvailable();
   return ffmpegOk;
 }
-export const engineStatus = () => ({ enabled: engineEnabled() && ffmpegOk === true, apiKey: engineEnabled(), ffmpeg: ffmpegOk === true, model: engineModel() });
+export const engineStatus = () => ({ enabled: engineEnabled() && ffmpegOk === true, apiKey: engineEnabled(), ffmpeg: ffmpegOk === true, model: engineModel(), running: running.size, queued: queue.length, parallel: engineParallel() });
 
 const queue = [];
-let running = null;
+const running = new Set();
+export const engineParallel = () => Math.min(3, Math.max(1, Number(getSetting('engine.parallel', 1)) || 1));
 const cancelled = new Set();
 const controllers = new Map(); // job id → AbortController: cancel kills the running ffmpeg/worker at once
 
@@ -87,10 +88,13 @@ export function cancel(id) {
 }
 
 function pump() {
-  if (running != null || !queue.length) return;
-  running = queue.shift();
-  if (!controllers.has(running)) controllers.set(running, new AbortController()); // jobs re-queued on boot
-  processJob(running).finally(() => { running = null; pump(); });
+  // up to engine.parallel jobs at once (default 1: ffmpeg is CPU-heavy on the shared VPS; 2–3 when the box has room)
+  while (queue.length && running.size < engineParallel()) {
+    const id = queue.shift();
+    running.add(id);
+    if (!controllers.has(id)) controllers.set(id, new AbortController()); // jobs re-queued on boot
+    processJob(id).finally(() => { running.delete(id); pump(); });
+  }
 }
 
 /** On boot: jobs left 'processing' by a restart fail (they can be re-run); queued ones start again. */

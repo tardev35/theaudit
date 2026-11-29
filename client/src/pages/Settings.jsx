@@ -365,22 +365,24 @@ function EngineTab() {
   const [model, setModel] = useState('')
   const [conc, setConc] = useState(4)
   const [keep, setKeep] = useState(3)
+  const [par, setPar] = useState(1)
   const [saving, setSaving] = useState(false)
   useEffect(() => {
     if (data?.engine) {
       setModel(data.engine.model)
       setConc(data.engine.concurrency)
       setKeep(data.engine.keepVideoDays)
+      setPar(data.engine.parallel ?? 1)
     }
   }, [data])
   if (initial) return <LoadingBlock />
   const e = data?.engine || {}
-  const dirty = e && (model !== e.model || conc !== e.concurrency || keep !== e.keepVideoDays)
+  const dirty = e && (model !== e.model || conc !== e.concurrency || keep !== e.keepVideoDays || par !== (e.parallel ?? 1))
   const save = async (ev) => {
     ev.preventDefault()
     setSaving(true)
     try {
-      await api('/settings', { method: 'PUT', body: { engineModel: model, engineConcurrency: conc, engineKeepVideoDays: keep } })
+      await api('/settings', { method: 'PUT', body: { engineModel: model, engineConcurrency: conc, engineKeepVideoDays: keep, engineParallel: par } })
       toast.success('บันทึกการตั้งค่าแล้ว')
       reload()
     } catch (err) {
@@ -400,6 +402,9 @@ function EngineTab() {
         </Field>
         <Field label="อ่านภาพพร้อมกัน" htmlFor="eng-conc" hint="จำนวนคำขอ Claude API ที่ส่งพร้อมกัน (1–8) · ถ้าเจอ 429 ให้ลดลง">
           <Input id="eng-conc" type="number" min={1} max={8} value={conc} onChange={(ev) => setConc(Number(ev.target.value))} disabled={!can.admin} className="max-w-30" />
+        </Field>
+        <Field label="ประมวลผลพร้อมกันกี่งาน" htmlFor="eng-par" hint="1–3 งาน · ขั้นตัดเฟรมใช้ CPU ของเซิร์ฟเวอร์หนัก (เครื่องใช้ร่วมกับบริการอื่น) ถ้าเพิ่มแล้วงานช้าลงหรือล้มให้กลับมาที่ 1">
+          <Input id="eng-par" type="number" min={1} max={3} value={par} onChange={(ev) => setPar(Number(ev.target.value))} disabled={!can.admin} className="max-w-30" />
         </Field>
         <Field label="เก็บไฟล์วิดีโอไว้กี่วัน" htmlFor="eng-keep" hint="หลังประมวลผลเสร็จ ระบบเก็บเฉพาะเฟรมที่ใช้ตรวจ วิดีโอต้นฉบับถูกลบตามอายุนี้ (0 = ลบทันทีรอบถัดไป)">
           <Input id="eng-keep" type="number" min={0} max={30} value={keep} onChange={(ev) => setKeep(Number(ev.target.value))} disabled={!can.admin} className="max-w-30" />

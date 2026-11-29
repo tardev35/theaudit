@@ -29,5 +29,5 @@ export const config = {
 // The 16 brands of the organisation. Aliases map codes used in sheet tabs / brand columns.
 export const DEFAULT_BRANDS = [
   ['AM'], ['DB'], ['GG'], ['KB'], ['KK'], ['NM'], ['PG'], ['RC', 'RCA'],
-  ['SF'], ['SK'], ['SP'], ['TD', 'TDD'], ['TG'], ['VK'], ['WP', 'WE'], ['SM'],
+  ['SF'], ['SK'], ['SP', 'SB'], ['TD', 'TDD'], ['TG'], ['VK'], ['WP', 'WE'], ['SM'],
 ];

@@ -360,7 +360,8 @@ normal Audit API import (`source = 'engine'`). Server modules: `server/src/engin
   Undecided `check = 'must'` rows become REVIEW with a case.
 - `POST /jobs/:id/share` → `{ slug, url }` writes a public report file (see Public reports) · `DELETE /jobs/:id/share`
 - Settings (`PUT /settings`, admin): `engineModel` (`claude-haiku-5-5` default | `claude-sonnet-5-5` | `claude-opus-5-5`), `engineConcurrency` 1–8,
-  `engineKeepVideoDays` 0–30. `GET /settings` returns them under `engine` with `models`.
+  `engineKeepVideoDays` 0–30, `engineParallel` 1–3 (jobs processed at once; default 1 — ffmpeg is CPU-heavy on the shared VPS).
+  `GET /settings` returns them under `engine` with `models`; `engine.running` / `engine.queued` report the queue.
 - `/meta.features.engine` is true when the API key is set and ffmpeg runs.
 
 PEDPRO input: `POST /api/audit/pedpro` and `GET /api/audit/pedpro?brand&date` — see docs/AUDIT-API.md §6.2.

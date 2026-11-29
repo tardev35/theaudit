@@ -8,7 +8,7 @@ import {
 } from '../importer.js';
 import { latestDate } from './stats.js';
 import { visionEnabled } from '../vision.js';
-import { engineStatus } from '../engine/runner.js';
+import { engineParallel, engineStatus } from '../engine/runner.js';
 import { ENGINE_MODELS, engineConcurrency, engineModel } from '../engine/reader.js';
 
 export const metaRouter = Router();
@@ -34,6 +34,7 @@ function settingsPayload() {
       model: engineModel(),
       models: Object.entries(ENGINE_MODELS).map(([value, label]) => ({ value, label })),
       concurrency: engineConcurrency(),
+      parallel: engineParallel(),
       keepVideoDays: Number(getSetting('engine.keepVideoDays', 3)),
     },
   };
@@ -67,7 +68,12 @@ metaRouter.put('/settings', requireRole('admin'), (req, res) => {
     if (!Number.isInteger(n) || n < 0 || n > 30) throw new HttpError(400, 'จำนวนวันเก็บวิดีโอต้องเป็น 0–30');
     setSetting('engine.keepVideoDays', n);
   }
-  logActivity(req.user.username, 'settings.update', { gsheetUrl: b.gsheetUrl !== undefined, syncIntervalMin: b.syncIntervalMin, engineModel: b.engineModel, engineConcurrency: b.engineConcurrency, engineKeepVideoDays: b.engineKeepVideoDays });
+  if (b.engineParallel !== undefined) {
+    const n = Number(b.engineParallel);
+    if (!Number.isInteger(n) || n < 1 || n > 3) throw new HttpError(400, 'จำนวนงานที่ประมวลผลพร้อมกันต้องเป็น 1–3');
+    setSetting('engine.parallel', n);
+  }
+  logActivity(req.user.username, 'settings.update', { gsheetUrl: b.gsheetUrl !== undefined, syncIntervalMin: b.syncIntervalMin, engineModel: b.engineModel, engineConcurrency: b.engineConcurrency, engineKeepVideoDays: b.engineKeepVideoDays, engineParallel: b.engineParallel });
   res.json(settingsPayload());
 });
 
