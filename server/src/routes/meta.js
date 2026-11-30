@@ -9,6 +9,7 @@ import {
 import { latestDate } from './stats.js';
 import { visionEnabled } from '../vision.js';
 import { engineParallel, engineStatus } from '../engine/runner.js';
+import { pedproSyncStatus, startPedproSync } from '../accounts-sync.js';
 import { ENGINE_MODELS, engineConcurrency, engineModel } from '../engine/reader.js';
 
 export const metaRouter = Router();
@@ -109,6 +110,14 @@ metaRouter.patch('/brands/:code', requireRole('admin'), (req, res) => {
 // ---------------------------------------------------------------- reference data from the sheet
 // ---------------------------------------------------------------- Master Mapping (บัญชีที่อนุญาต) CRUD
 const ACCOUNT_FIELDS = ['account_code', 'brand', 'wallet', 'nickname', 'owner', 'status', 'txn_type', 'side', 'note'];
+
+// ---------------------------------------------------------------- ซิงก์จาก PEDPRO (headless Playwright, admin)
+metaRouter.get('/accounts/sync-pedpro', requireRole('admin'), (_req, res) => res.json(pedproSyncStatus()));
+metaRouter.post('/accounts/sync-pedpro', requireRole('admin'), (req, res) => {
+  const st = startPedproSync({ actor: req.user.username, dryRun: req.body?.dryRun === true });
+  logActivity(req.user.username, 'accounts.sync.start', { dryRun: req.body?.dryRun === true });
+  res.status(202).json(st);
+});
 
 metaRouter.get('/accounts', (req, res) => {
   const side = req.query.side;

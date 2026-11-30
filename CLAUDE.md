@@ -39,6 +39,8 @@ server/src/
   auth.js         scrypt password, session cookie `ac_session`, requireRole(), IMPORT_TOKEN bearer
   http.js         HttpError, query helpers (txnWhere/addIn), CSV — HttpError message ถูกส่งถึงผู้ใช้แม้เป็น 5xx (error อื่นถูกซ่อน)
   vision.js       Claude API (@anthropic-ai/sdk) อ่านรูปทะเบียนบัญชี → แถวตัวอย่าง (structured output, refusal fallback) — ต้องมี ANTHROPIC_API_KEY
+  pedpro.js       headless Playwright ล็อกอิน PEDPRO ด้วยบัญชีบริการ (PEDPRO_USER/PASSWORD ใน .env) แล้วอ่าน "จัดการธนาคาร" ผ่าน API ของหน้า (อ่านอย่างเดียว)
+  accounts-sync.js  ปุ่ม "ซิงก์จาก PEDPRO": normalize → plan (หลัก/สำรอง/ห้ามใช้, ย้ายแบรนด์, เพิ่ม TW-รอระบุ-…) → apply + snapshot `pedpro_accounts`; รันทีละครั้ง, poll สถานะ
   routes/         transactions, stats (dashboard + reports), imports, users (+auth), meta (meta/settings/brands/accounts/rules/activity),
                   audit (Audit API ให้ Claude ของทีมเขียนผลตรวจลง DB โดยตรง — สัญญาอยู่ที่ docs/AUDIT-API.md),
                   roster (ทะเบียนบัญชีประจำวัน CRUD + copy + สรุป + นำเข้า: parse/file|table|image → preview → /import); Master Mapping CRUD อยู่ใน meta (admin)
@@ -112,6 +114,8 @@ docs/AUDIT-API.md คู่มือ Audit API สำหรับทีม audit
 - `IMPORT_TOKEN` ใช้ได้เฉพาะ `/api/audit/*` และ `/api/imports/*` ในนาม user `api` (สิทธิ์ auditor)
 - ข้อมูลมีชื่อลูกค้า/เบอร์โทร — อย่า log แถวข้อมูล, อย่า commit `data/`, `.env` หรือ `docs/prompt.md` (prompt จริงของ Cowork มี token — อยู่ใน .gitignore)
 - Master Mapping (whitelist) แก้ได้เฉพาะ admin ผ่าน UI; ทะเบียนบัญชีประจำวันแก้ได้ตั้งแต่ auditor
+- บัญชีบริการ PEDPRO (`PEDPRO_USER/PEDPRO_PASSWORD`) อยู่ใน `.env` ของเซิร์ฟเวอร์เท่านั้น ไม่เก็บใน DB ไม่ส่งออกทาง API (UI เห็นแค่ "ตั้งค่าแล้ว/ยังไม่ตั้ง")
+  Playwright เปิดเฉพาะโดเมน PEDPRO + API ของมัน และกดได้แค่ปุ่มล็อกอิน — ห้ามให้โค้ดฝั่งเซิร์ฟเวอร์กดปุ่มเพิ่ม/แก้/ลบใน PEDPRO
 - รายงานสาธารณะ (`data/reports/*.json`, หน้า `/r/:slug`) ใครมีลิงก์ก็เปิดได้: ไฟล์ต้อง**ไม่มี username** ชื่อลูกค้าแบบย่อ (`ชื่อ ส***`)
   เบอร์/บัญชี 4 ตัวท้าย, slug ยาวสุ่ม, ไม่มี endpoint list — ห้ามทำ endpoint สาธารณะที่ดึงจาก DB
 

@@ -146,6 +146,27 @@ CREATE TABLE IF NOT EXISTS roster (
 CREATE INDEX IF NOT EXISTS ix_roster_date ON roster(roster_date, side, brand);
 
 -- ---------------------------------------------------------------- Audit Engine (ตรวจอัตโนมัติ)
+-- PEDPRO "จัดการธนาคาร" snapshot (all brands the service account can see), replaced on every "ซิงก์จาก PEDPRO" (accounts-sync.js).
+CREATE TABLE IF NOT EXISTS pedpro_accounts (
+  id           INTEGER PRIMARY KEY,
+  brand        TEXT NOT NULL,                 -- canonical theaudit code
+  agent_code   TEXT NOT NULL,                 -- PEDPRO code (sb, tdd, …)
+  kind         TEXT NOT NULL,                 -- wallet | bank
+  bank_code    TEXT,
+  account_no   TEXT NOT NULL,
+  account_name TEXT,
+  dir          TEXT,                          -- ฝาก | ถอน
+  owner_type   TEXT,
+  active       INTEGER NOT NULL DEFAULT 0,
+  grp          TEXT,
+  sms_number   TEXT,
+  remark       TEXT,
+  webhook      INTEGER NOT NULL DEFAULT 0,
+  pedpro_id    INTEGER,
+  synced_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_pedpro_accounts ON pedpro_accounts(brand, kind, active);
+
 -- PEDPRO "รายงานการเงิน" per wallet-day, posted by Claude in Chrome (POST /api/audit/pedpro). Replaced per (brand, date, wallet, dir).
 CREATE TABLE IF NOT EXISTS pedpro_rows (
   id            INTEGER PRIMARY KEY,

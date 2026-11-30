@@ -157,3 +157,23 @@ systemctl restart theaudit
 ```
 
 ไม่มี key = ปุ่มรูปภาพแจ้งว่ายังไม่เปิดใช้ ส่วนนำเข้าไฟล์ชีท/วางจากชีทใช้ได้ตามปกติ
+
+## ซิงก์ทะเบียนบัญชีจาก PEDPRO (ปุ่ม "ซิงก์จาก PEDPRO" — headless Playwright)
+
+ปุ่มอยู่ที่ ทะเบียนบัญชี → บัญชีทั้งหมด (Master Mapping) (admin) เซิร์ฟเวอร์เปิด Chromium แบบไม่มีหน้าจอ ล็อกอิน PEDPRO ด้วยบัญชีบริการ
+อ่านหน้า "จัดการธนาคาร" ของทุกแบรนด์ที่บัญชีนั้นเห็น แล้วปรับ Master Mapping ตามกติกาใน CLAUDE.md (อ่านอย่างเดียว กดแค่ปุ่มล็อกอิน)
+
+```bash
+# ครั้งแรกบน VPS (Ubuntu 22.04): แพ็กเกจระบบที่ Chromium ต้องใช้ (root) แล้วดาวน์โหลด Chromium ในนาม theaudit (~170 MB ใน ~/.cache/ms-playwright)
+cd /opt/theaudit && sudo -u theaudit -H npm ci
+npx --prefix /opt/theaudit playwright install-deps chromium      # root: apt install ไลบรารีที่ขาด
+sudo -u theaudit -H npx playwright install chromium               # ดาวน์โหลด Chromium ให้ผู้ใช้ที่รัน service
+
+# บัญชีบริการ PEDPRO (อ่านอย่างเดียว) — ใส่เองใน .env ห้ามส่งผ่านแชท/commit
+sudo -u theaudit nano /opt/theaudit/.env     # PEDPRO_USER=…  PEDPRO_PASSWORD=…  (PEDPRO_URL ถ้าไม่ใช่ https://pedpro.io)
+systemctl restart theaudit
+```
+
+- ถ้าปุ่มขึ้นว่า "ยังไม่ได้ตั้งค่า" = .env ยังไม่มีค่า; ถ้า error "ยังไม่ได้ติดตั้ง playwright" = ยังไม่ได้ `npm ci` / `playwright install chromium` ในนาม theaudit
+- Chromium ใช้ RAM ~200–300 MB ตอนรัน (ประมาณ 1 นาทีต่อครั้ง) รันได้ทีละงาน; ผลครั้งล่าสุดดูได้ที่ปุ่ม และ activity log (`accounts.sync`)
+- เพิ่มแบรนด์ใหม่ใน ตั้งค่าระบบ → แบรนด์ (รหัส/alias ต้องตรงกับรหัสใน PEDPRO เช่น `tdd`, `sb`) แล้วซิงก์ จะเห็นแบรนด์นั้นเองถ้าบัญชีบริการมีสิทธิ์

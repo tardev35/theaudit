@@ -264,6 +264,8 @@ type Account = { id, account_code, brand /* may be 'SM / WP' */, wallet, nicknam
 | POST | `/accounts` (admin) | `{ account_code, brand, wallet?, nickname?, owner?, status?, txn_type?, side?, note? }` → `Account` (409 if account_code exists; `txn_type` accepts `ฝาก/ถอน`, `D+W` … and is normalised, 400 otherwise) |
 | PATCH | `/accounts/:id` (admin) | partial → `Account` |
 | DELETE | `/accounts/:id` (admin) | → `{ ok: true }` |
+| GET | `/accounts/sync-pedpro` (admin) | → `{ running, step, startedAt, finishedAt, error, result, configured, last }` — state of "ซิงก์จาก PEDPRO" |
+| POST | `/accounts/sync-pedpro` (admin) | `{ dryRun? }` → 202 + state. Headless Playwright logs in with `PEDPRO_USER/PASSWORD`, reads จัดการธนาคาร of every brand code/alias, rebuilds `pedpro_accounts`, and applies the Master Mapping rules (`server/src/accounts-sync.js`). `result.changes[]` = `{ op: insert\|move\|update, code, brand, wallet, status, from, fromBrand, why }`. 409 while running, 503 when not configured |
 
 ## Audit API additions (token)
 

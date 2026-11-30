@@ -24,6 +24,10 @@ export const config = {
   ffmpegPath: process.env.FFMPEG_PATH || 'ffmpeg',
   ffprobePath: process.env.FFPROBE_PATH || (process.env.FFMPEG_PATH ? process.env.FFMPEG_PATH.replace(/ffmpeg(\.exe)?$/i, 'ffprobe$1') : 'ffprobe'),
   jobsDir: path.resolve(ROOT_DIR, process.env.JOBS_DIR || 'data/jobs'),
+  // PEDPRO service account for "ซิงก์จาก PEDPRO" (headless Playwright reads จัดการธนาคาร). Empty = button disabled.
+  pedproUrl: process.env.PEDPRO_URL || 'https://pedpro.io',
+  pedproUser: process.env.PEDPRO_USER || '',
+  pedproPassword: process.env.PEDPRO_PASSWORD || '',
 };
 
 // The 16 brands of the organisation. Aliases map codes used in sheet tabs / brand columns.

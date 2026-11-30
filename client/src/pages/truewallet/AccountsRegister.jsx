@@ -1,5 +1,5 @@
-import { useId, useMemo, useState } from 'react'
-import { Landmark, Lock, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { useEffect, useId, useMemo, useState } from 'react'
+import { Landmark, Lock, Pencil, Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { AccountStatusBadge, BrandTag } from '../../components/ui/badges'
 import { ConfirmDialog, Modal } from '../../components/ui/overlay'
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, Input, LoadingBlock, Select, Stale, Textarea, cx, inputCls } from '../../components/ui/ui'
@@ -155,6 +155,81 @@ function AccountForm({ row, defaultBrand, onClose, onSaved }) {
   )
 }
 
+const OP_TH = { insert: 'เพิ่ม', move: 'ย้ายแบรนด์', update: 'เปลี่ยนสถานะ' }
+
+/** ปุ่ม "ซิงก์จาก PEDPRO": เซิร์ฟเวอร์เปิดเบราว์เซอร์แบบไม่มีหน้าจอเข้า PEDPRO จัดการธนาคาร แล้วปรับ Master Mapping ตามวอลเล็ทที่เปิดใช้ */
+function PedproSyncButton({ onDone }) {
+  const toast = useToast()
+  const [st, setSt] = useState(null)
+  const [confirm, setConfirm] = useState(false)
+  const [result, setResult] = useState(null)
+  const load = async () => {
+    try {
+      const s = await api('/accounts/sync-pedpro')
+      setSt(s)
+      return s
+    } catch {
+      return null
+    }
+  }
+  useEffect(() => { load() }, [])
+  useEffect(() => {
+    if (!st?.running) return undefined
+    const t = setInterval(async () => {
+      const s = await load()
+      if (s && !s.running) {
+        clearInterval(t)
+        if (s.error) toast.error(s.error)
+        else if (s.result) { setResult(s.result); onDone() }
+      }
+    }, 2000)
+    return () => clearInterval(t)
+  }, [st?.running]) // eslint-disable-line react-hooks/exhaustive-deps
+  const start = async () => {
+    setConfirm(false)
+    try {
+      setSt(await api('/accounts/sync-pedpro', { method: 'POST', body: {} }))
+    } catch (e) {
+      toast.error(e.message)
+    }
+  }
+  const last = st?.last
+  return (
+    <>
+      <span className="flex items-center gap-2">
+        <Button icon={RefreshCw} onClick={() => setConfirm(true)} disabled={!st || st.running || !st.configured} loading={!!st?.running}
+          title={st && !st.configured ? 'ยังไม่ได้ตั้งค่า PEDPRO_USER / PEDPRO_PASSWORD บนเซิร์ฟเวอร์' : 'อ่านทะเบียนบัญชีจาก PEDPRO ทุกแบรนด์แล้วปรับ Master Mapping'}>
+          {st?.running ? st.step || 'กำลังซิงก์…' : 'ซิงก์จาก PEDPRO'}
+        </Button>
+        {last && !st?.running && <span className="text-xs text-muted">ซิงก์ล่าสุด {fmtDateTime(String(last.at).replace('T', ' ').slice(0, 19))}</span>}
+      </span>
+      <ConfirmDialog open={confirm} onClose={() => setConfirm(false)} onConfirm={start} title="ซิงก์ Master Mapping จาก PEDPRO"
+        message="ระบบจะล็อกอิน PEDPRO ด้วยบัญชีบริการ อ่านหน้า จัดการธนาคาร ของทุกแบรนด์ที่บัญชีนั้นเห็น แล้วปรับวอลเล็ทใน Master Mapping: ถอน+ฝาก เปิด = หลัก · เปิดด้านเดียว = สำรอง · ปิดทั้งคู่หรือไม่พบ = ห้ามใช้ · วอลเล็ทที่ย้ายแบรนด์จะย้ายแถวเดิมไป (ชื่อเล่น/หมายเหตุคงอยู่) · เพิ่มวอลเล็ทใหม่เป็น TW-รอระบุ-ชื่อ-4ท้าย แบรนด์ที่บัญชี PEDPRO ไม่เห็นจะไม่ถูกแตะ ใช้เวลาประมาณ 1 นาที"
+        confirmLabel="เริ่มซิงก์" tone="primary" />
+      <Modal open={!!result} onClose={() => setResult(null)} title="ซิงก์จาก PEDPRO เสร็จแล้ว" size="lg"
+        description={result ? `แบรนด์ที่เห็น: ${result.brands.join(', ')} · วอลเล็ท ${fmtInt(result.wallets)} แถว · เพิ่ม ${fmtInt(result.inserted)} · ย้าย ${fmtInt(result.moved)} · เปลี่ยนสถานะ ${fmtInt(result.updated)} · เท่าเดิม ${fmtInt(result.unchanged)}` : ''}
+        footer={<Button variant="primary" onClick={() => setResult(null)}>ปิด</Button>}>
+        {result?.changes?.length ? (
+          <ul className="max-h-[50vh] divide-y divide-line overflow-auto text-sm">
+            {result.changes.map((c, i) => (
+              <li key={i} className="flex flex-wrap items-center gap-2 py-1.5">
+                <Badge size="xs" tone={c.op === 'insert' ? 'good' : c.op === 'move' ? 'info' : 'warn'}>{OP_TH[c.op] || c.op}</Badge>
+                <span className="font-medium text-fg">{c.brand}</span>
+                <span className="tabular-nums text-muted">{c.wallet}</span>
+                <AccountStatusBadge status={c.status} />
+                {c.from && c.from !== c.status && <span className="text-xs text-subtle">(เดิม {c.from}{c.fromBrand && c.fromBrand !== c.brand ? ` · ${c.fromBrand}` : ''})</span>}
+                <span className="ml-auto text-xs text-muted">{c.why}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-muted">Master Mapping ตรงกับ PEDPRO อยู่แล้ว ไม่มีอะไรเปลี่ยน</p>
+        )}
+      </Modal>
+    </>
+  )
+}
+
 /** ทะเบียนบัญชี › บัญชีทั้งหมด (Master Mapping) — admin CRUD, read-only for others. */
 export default function AccountsRegister({ initialBrand }) {
   const { can, brands } = useAuth()
@@ -236,6 +311,7 @@ export default function AccountsRegister({ initialBrand }) {
             </option>
           ))}
         </Select>
+        {can.admin && <PedproSyncButton onDone={reload} />}
         {can.admin ? (
           <Button variant="primary" icon={Plus} onClick={() => setEditing('new')}>
             เพิ่มบัญชี
