@@ -28,6 +28,8 @@ export const config = {
   pedproUrl: process.env.PEDPRO_URL || 'https://pedpro.io',
   pedproUser: process.env.PEDPRO_USER || '',
   pedproPassword: process.env.PEDPRO_PASSWORD || '',
+  // Google Authenticator secret (base32 key shown at 2FA setup) → codes are generated server-side; empty = admin types the code in the UI
+  pedproTotpSecret: (process.env.PEDPRO_TOTP_SECRET || '').replace(/\s+/g, ''),
 };
 
 // The 16 brands of the organisation. Aliases map codes used in sheet tabs / brand columns.

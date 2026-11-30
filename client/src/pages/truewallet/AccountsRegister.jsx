@@ -194,14 +194,52 @@ function PedproSyncButton({ onDone }) {
     }
   }
   const last = st?.last
+  const ses = st?.session
+  const [otp, setOtp] = useState('')
+  const [otpBusy, setOtpBusy] = useState(false)
+  // while the server waits for the Authenticator code (during login or a sync), poll faster
+  useEffect(() => {
+    if (!ses?.loggingIn && !ses?.needsOtp) return undefined
+    const t = setInterval(load, 1500)
+    return () => clearInterval(t)
+  }, [ses?.loggingIn, ses?.needsOtp]) // eslint-disable-line react-hooks/exhaustive-deps
+  const sendOtp = async () => {
+    setOtpBusy(true)
+    try {
+      await api('/pedpro/otp', { method: 'POST', body: { code: otp } })
+      setOtp('')
+      toast.success('ส่งรหัสแล้ว กำลังเข้าสู่ระบบ')
+      load()
+    } catch (e) {
+      toast.error(e.message)
+    } finally {
+      setOtpBusy(false)
+    }
+  }
+  const login = async () => {
+    try { setSt({ ...st, session: await api('/pedpro/login', { method: 'POST', body: {} }) }) } catch (e) { toast.error(e.message) }
+  }
+  const sessionText = !st ? '' : !st.configured ? 'ยังไม่ได้ตั้งค่าบัญชี PEDPRO บนเซิร์ฟเวอร์' : ses?.loggingIn ? ses.step || 'กำลังล็อกอิน PEDPRO…' : ses?.loggedIn ? `เซสชัน PEDPRO ล็อกอินอยู่${ses.since ? ` ตั้งแต่ ${fmtDateTime(String(ses.since).replace('T', ' ').slice(0, 19))}` : ''}` : ses?.lastError || 'ยังไม่ได้ล็อกอิน PEDPRO (กดซิงก์หรือล็อกอินก่อน)'
   return (
     <>
-      <span className="flex items-center gap-2">
-        <Button icon={RefreshCw} onClick={() => setConfirm(true)} disabled={!st || st.running || !st.configured} loading={!!st?.running}
+      <span className="flex flex-wrap items-center gap-2">
+        <Button icon={RefreshCw} onClick={() => setConfirm(true)} disabled={!st || st.running || !st.configured || ses?.loggingIn} loading={!!st?.running}
           title={st && !st.configured ? 'ยังไม่ได้ตั้งค่า PEDPRO_USER / PEDPRO_PASSWORD บนเซิร์ฟเวอร์' : 'อ่านทะเบียนบัญชีจาก PEDPRO ทุกแบรนด์แล้วปรับ Master Mapping'}>
           {st?.running ? st.step || 'กำลังซิงก์…' : 'ซิงก์จาก PEDPRO'}
         </Button>
-        {last && !st?.running && <span className="text-xs text-muted">ซิงก์ล่าสุด {fmtDateTime(String(last.at).replace('T', ' ').slice(0, 19))}</span>}
+        {st?.configured && !ses?.loggedIn && !ses?.loggingIn && !st.running && <Button size="sm" variant="ghost" onClick={login}>ล็อกอิน PEDPRO</Button>}
+        {ses?.needsOtp && (
+          <span className="flex items-center gap-1.5 rounded-xl border border-warn/40 bg-warn-soft px-2 py-1">
+            <span className="text-xs font-semibold text-fg">รหัส Google Authenticator</span>
+            <Input value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" placeholder="6 หลัก" className="h-8 w-24 text-center tabular-nums" autoFocus
+              onKeyDown={(e) => { if (e.key === 'Enter' && otp.length === 6) sendOtp() }} />
+            <Button size="sm" variant="primary" onClick={sendOtp} disabled={otp.length !== 6} loading={otpBusy}>ส่ง</Button>
+          </span>
+        )}
+        <span className="text-xs text-muted">
+          {sessionText}
+          {last && !st?.running && ` · ซิงก์ล่าสุด ${fmtDateTime(String(last.at).replace('T', ' ').slice(0, 19))}`}
+        </span>
       </span>
       <ConfirmDialog open={confirm} onClose={() => setConfirm(false)} onConfirm={start} title="ซิงก์ Master Mapping จาก PEDPRO"
         message="ระบบจะล็อกอิน PEDPRO ด้วยบัญชีบริการ อ่านหน้า จัดการธนาคาร ของทุกแบรนด์ที่บัญชีนั้นเห็น แล้วปรับวอลเล็ทใน Master Mapping: ถอน+ฝาก เปิด = หลัก · เปิดด้านเดียว = สำรอง · ปิดทั้งคู่หรือไม่พบ = ห้ามใช้ · วอลเล็ทที่ย้ายแบรนด์จะย้ายแถวเดิมไป (ชื่อเล่น/หมายเหตุคงอยู่) · เพิ่มวอลเล็ทใหม่เป็น TW-รอระบุ-ชื่อ-4ท้าย แบรนด์ที่บัญชี PEDPRO ไม่เห็นจะไม่ถูกแตะ ใช้เวลาประมาณ 1 นาที"

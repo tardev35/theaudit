@@ -39,7 +39,9 @@ server/src/
   auth.js         scrypt password, session cookie `ac_session`, requireRole(), IMPORT_TOKEN bearer
   http.js         HttpError, query helpers (txnWhere/addIn), CSV — HttpError message ถูกส่งถึงผู้ใช้แม้เป็น 5xx (error อื่นถูกซ่อน)
   vision.js       Claude API (@anthropic-ai/sdk) อ่านรูปทะเบียนบัญชี → แถวตัวอย่าง (structured output, refusal fallback) — ต้องมี ANTHROPIC_API_KEY
-  pedpro.js       headless Playwright ล็อกอิน PEDPRO ด้วยบัญชีบริการ (PEDPRO_USER/PASSWORD ใน .env) แล้วอ่าน "จัดการธนาคาร" ผ่าน API ของหน้า (อ่านอย่างเดียว)
+  pedpro.js       เซสชัน PEDPRO แบบ headless Playwright ตัวเดียวเปิดค้าง (โปรไฟล์ data/pedpro/profile, reload ทุก 5 นาทีเลี้ยงเซสชัน): ล็อกอินด้วยบัญชีบริการ
+                  (PEDPRO_USER/PASSWORD ใน .env) ผ่าน Google Authenticator ด้วย PEDPRO_TOTP_SECRET (สร้างรหัสเอง) หรือรหัส 6 หลักที่ admin พิมพ์ใน UI
+                  แล้วอ่าน "จัดการธนาคาร" ผ่าน API ของหน้า (อ่านอย่างเดียว กดได้แค่ฟอร์มล็อกอิน)
   accounts-sync.js  ปุ่ม "ซิงก์จาก PEDPRO": normalize → plan (หลัก/สำรอง/ห้ามใช้, ย้ายแบรนด์, เพิ่ม TW-รอระบุ-…) → apply + snapshot `pedpro_accounts`; รันทีละครั้ง, poll สถานะ
   routes/         transactions, stats (dashboard + reports), imports, users (+auth), meta (meta/settings/brands/accounts/rules/activity),
                   audit (Audit API ให้ Claude ของทีมเขียนผลตรวจลง DB โดยตรง — สัญญาอยู่ที่ docs/AUDIT-API.md),

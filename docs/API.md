@@ -265,6 +265,8 @@ type Account = { id, account_code, brand /* may be 'SM / WP' */, wallet, nicknam
 | PATCH | `/accounts/:id` (admin) | partial → `Account` |
 | DELETE | `/accounts/:id` (admin) | → `{ ok: true }` |
 | GET | `/accounts/sync-pedpro` (admin) | → `{ running, step, startedAt, finishedAt, error, result, configured, last }` — state of "ซิงก์จาก PEDPRO" |
+| GET | `/pedpro/session` (admin) | → `{ configured, totp, loggedIn, loggingIn, needsOtp, step, since, lastSeen, lastError }` — the long-lived headless PEDPRO session (also under `session` in the sync state) |
+| POST | `/pedpro/login` (admin) · `/pedpro/otp { code }` · `/pedpro/logout` | start a login (202; when `needsOtp` the admin posts the 6-digit Authenticator code within 4 minutes unless `PEDPRO_TOTP_SECRET` is set) · drop the session |
 | POST | `/accounts/sync-pedpro` (admin) | `{ dryRun? }` → 202 + state. Headless Playwright logs in with `PEDPRO_USER/PASSWORD`, reads จัดการธนาคาร of every brand code/alias, rebuilds `pedpro_accounts`, and applies the Master Mapping rules (`server/src/accounts-sync.js`). `result.changes[]` = `{ op: insert\|move\|update, code, brand, wallet, status, from, fromBrand, why }`. 409 while running, 503 when not configured |
 
 ## Audit API additions (token)

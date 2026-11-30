@@ -10,6 +10,7 @@ import { latestDate } from './stats.js';
 import { visionEnabled } from '../vision.js';
 import { engineParallel, engineStatus } from '../engine/runner.js';
 import { pedproSyncStatus, startPedproSync } from '../accounts-sync.js';
+import { closePedproSession, ensurePedproSession, pedproSessionStatus, submitPedproOtp } from '../pedpro.js';
 import { ENGINE_MODELS, engineConcurrency, engineModel } from '../engine/reader.js';
 
 export const metaRouter = Router();
@@ -117,6 +118,21 @@ metaRouter.post('/accounts/sync-pedpro', requireRole('admin'), (req, res) => {
   const st = startPedproSync({ actor: req.user.username, dryRun: req.body?.dryRun === true });
   logActivity(req.user.username, 'accounts.sync.start', { dryRun: req.body?.dryRun === true });
   res.status(202).json(st);
+});
+// PEDPRO session (long-lived headless browser): log in ahead of time, pass the Authenticator code, or drop the session
+metaRouter.get('/pedpro/session', requireRole('admin'), (_req, res) => res.json(pedproSessionStatus()));
+metaRouter.post('/pedpro/login', requireRole('admin'), (req, res) => {
+  const st = pedproSessionStatus();
+  if (st.loggingIn) return res.status(202).json(st);
+  ensurePedproSession().catch(() => {}); // progress/error land in the session status
+  logActivity(req.user.username, 'pedpro.login', {});
+  res.status(202).json(pedproSessionStatus());
+});
+metaRouter.post('/pedpro/otp', requireRole('admin'), (req, res) => res.json(submitPedproOtp(req.body?.code)));
+metaRouter.post('/pedpro/logout', requireRole('admin'), async (req, res) => {
+  await closePedproSession();
+  logActivity(req.user.username, 'pedpro.logout', {});
+  res.json(pedproSessionStatus());
 });
 
 metaRouter.get('/accounts', (req, res) => {

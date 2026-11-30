@@ -5,7 +5,7 @@
 //   brands gets one row with brand "A / B"; brands this PEDPRO login cannot see are never touched. Only TrueWallet rows map.
 import { db, brandResolver, logActivity, setSetting, getSetting } from './db.js';
 import { HttpError } from './http.js';
-import { fetchPedproAccounts, pedproConfigured } from './pedpro.js';
+import { fetchPedproAccounts, pedproConfigured, pedproSessionStatus } from './pedpro.js';
 
 const STATUS_RANK = ['ห้ามใช้', 'สำรอง', 'หลัก'];
 const STAMP_SEG = /^PEDPRO \d{2}\/\d{2}\/\d{4}:/;
@@ -139,7 +139,7 @@ const state = { running: false, step: null, startedAt: null, finishedAt: null, e
 
 export function pedproSyncStatus() {
   const last = getSetting('pedpro.sync.last');
-  return { ...state, configured: pedproConfigured(), last: last ? JSON.parse(last) : null };
+  return { ...state, configured: pedproConfigured(), session: pedproSessionStatus(), last: last ? JSON.parse(last) : null };
 }
 
 /** Kick off a sync in the background; the caller polls pedproSyncStatus(). */
