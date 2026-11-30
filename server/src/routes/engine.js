@@ -7,7 +7,7 @@ import { db, brandResolver, logActivity, SIDES } from '../db.js';
 import { requireRole } from '../auth.js';
 import { HttpError, dateParam, intParam } from '../http.js';
 import { absPath, ensureJobDir, fileOf, removeJobFiles, replaceFile, saveChunk, saveRequestBody } from '../engine/storage.js';
-import { cancel, engineStatus, enqueue, getJob, jobView, topicHints } from '../engine/runner.js';
+import { cancel, engineStatus, enqueue, getJob, jobView, rematchJob, topicHints } from '../engine/runner.js';
 import { confirmJob, loadRows, shareJob, unshareJob } from '../engine/confirm.js';
 import { estimateCostThb } from '../engine/reader.js';
 import { inspectExport, pickTopic } from '../engine/telegram.js';
@@ -221,6 +221,15 @@ engineRouter.post('/jobs/:id/cancel', requireRole('auditor'), (req, res) => {
   cancel(job.id);
   logActivity(req.user.username, 'engine.cancel', { job: job.id, status: job.status, step: job.step });
   res.json(fullView(getJob(job.id)));
+});
+
+/** Re-match from stored evidence (no ffmpeg / Claude): after a rule change or a PEDPRO re-send. Resets row decisions. */
+engineRouter.post('/jobs/:id/rematch', requireRole('auditor'), (req, res) => {
+  const job = mustJob(req.params.id);
+  if (job.status === 'confirmed' && req.user.role !== 'admin') throw new HttpError(400, 'งานนี้บันทึกผลแล้ว');
+  const r = rematchJob(job.id);
+  logActivity(req.user.username, 'engine.rematch', { job: job.id, ...r });
+  res.json({ ...fullView(getJob(job.id)), rematch: r });
 });
 
 // ---------------------------------------------------------------- review

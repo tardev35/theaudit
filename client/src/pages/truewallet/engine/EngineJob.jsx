@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
-  ArrowLeft, Bot, Check, ClipboardCopy, ClipboardPaste, Database, ExternalLink, FileArchive, Film, Hourglass, Link2, Play, Receipt, Save, Share2, Square, Trash2, TriangleAlert, Upload, X,
+  ArrowLeft, Bot, Check, ClipboardCopy, ClipboardPaste, Database, ExternalLink, FileArchive, Film, Hourglass, Link2, Play, Receipt, RefreshCw, Save, Share2, Square, Trash2, TriangleAlert, Upload, X,
 } from 'lucide-react'
 import { ConfirmDialog, Drawer, Modal } from '../../../components/ui/overlay'
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, Field, Input, LoadingBlock, Select, Textarea, cx } from '../../../components/ui/ui'
@@ -358,6 +358,10 @@ export default function EngineJob() {
           {job.costThb != null && job.usage?.calls > 0 && <span className="text-xs text-muted">Claude {fmtInt(job.usage.calls)} ครั้ง · ≈ ฿{fmtAmount(job.costThb)} · {job.model}</span>}
           {can.write && busy && <Button size="sm" icon={Square} onClick={() => act(() => api(`/engine/jobs/${id}/cancel`, { method: 'POST', body: {} }), 'ส่งคำสั่งยกเลิกแล้ว')} loading={acting}>ยกเลิก</Button>}
           {can.write && ready && job.status !== 'confirmed' && <Button size="sm" icon={Database} onClick={() => setShowInputs((v) => !v)}>{showInputs ? 'ซ่อนข้อมูลเข้า' : 'เปลี่ยนไฟล์ / ข้อมูลเข้า'}</Button>}
+          {can.write && ready && job.status !== 'confirmed' && (
+            <Button size="sm" icon={RefreshCw} title="จับคู่ PEDPRO ↔ สลิป ↔ วิดีโอ ใหม่จากหลักฐานที่อ่านไว้แล้ว ไม่ต้องอ่านภาพซ้ำ (ใช้หลังส่ง PEDPRO ใหม่หรือกฎจับคู่เปลี่ยน) — การตัดสินที่เคยกดไว้จะถูกล้าง"
+              onClick={() => act(async () => { const r = await api(`/engine/jobs/${id}/rematch`, { method: 'POST', body: {} }); rows$.reload(); return r }, 'จับคู่ใหม่แล้ว')} loading={acting}>จับคู่ใหม่</Button>
+          )}
           {can.write && !busy && job.status !== 'confirmed' && <Button size="sm" variant="primary" icon={Play} disabled={!canRun} onClick={() => act(() => api(`/engine/jobs/${id}/run`, { method: 'POST', body: {} }), 'เริ่มประมวลผลแล้ว')} loading={acting}>{job.status === 'ready' || job.status === 'failed' ? 'ประมวลผลใหม่' : 'เริ่มประมวลผล'}</Button>}
           {can.write && ready && job.status !== 'confirmed' && <Button size="sm" variant="primary" icon={Save} onClick={openConfirm} loading={acting}>บันทึกผลเข้าระบบ</Button>}
           {can.write && ready && <Button size="sm" icon={Share2} onClick={share} loading={acting}>{shareUrl ? 'อัปเดตลิงก์แชร์' : 'แชร์รายงาน'}</Button>}

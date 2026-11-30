@@ -260,3 +260,47 @@ async function processJob(id) {
     controllers.delete(id);
   }
 }
+
+/**
+ * Re-run only the matching step from the evidence already stored (video rows, slips, requests) — no ffmpeg, no Claude calls.
+ * Used after a matching-rule change or a PEDPRO re-send. Decisions on the old rows are dropped (the rows are rebuilt).
+ */
+export function rematchJob(id) {
+  const job = getJob(id);
+  if (!job) throw new HttpError(404, 'ไม่พบงาน');
+  if (!['ready', 'confirmed'].includes(job.status)) throw new HttpError(400, 'จับคู่ใหม่ได้เฉพาะงานที่ประมวลผลเสร็จแล้ว');
+  const ev = db.prepare('SELECT kind, seq, data, file_id, sec FROM job_evidence WHERE job_id = ? ORDER BY kind, seq').all(id);
+  if (!ev.length) throw new HttpError(400, 'งานนี้ไม่มีหลักฐานที่เก็บไว้ — กดประมวลผลใหม่แทน');
+  const video = ev.filter((e) => e.kind === 'video').map((e) => { const d = J(e.data, {}); return { vi: e.seq, ...d, t: mins(d.time), sec: e.sec }; });
+  const slips = [];
+  for (const e of ev.filter((x) => x.kind === 'slip')) {
+    const d = J(e.data, {});
+    for (const s of d.read?.slips || []) slips.push({ idx: e.seq, msgId: d.msgId, sent: d.sent, fileId: e.file_id, ...s });
+  }
+  const requests = ev.filter((e) => e.kind === 'request').map((e) => ({ ...J(e.data, {}), idx: e.seq }));
+  const pedproRows = db.prepare('SELECT * FROM pedpro_rows WHERE pedpro_date = ? AND wallet = ? ORDER BY dir, t').all(job.job_date, job.wallet);
+  const pedproIn = pedproRows.filter((r) => r.dir === 'in').map((r) => ({ t: r.t, username: r.username, amount: r.amount, acct: r.customer_acct, brand: r.brand }));
+  const pedproOut = pedproRows.filter((r) => r.dir === 'out').map((r) => ({ t: r.t, username: r.username, amount: r.amount, acct: r.customer_acct, brand: r.brand }));
+  const pedproBrands = [...new Set([job.brand, ...pedproRows.map((r) => r.brand)])];
+  const existing = db.prepare(`SELECT id, brand, txn_at, txn_type, system_amount, username, channel, account_code, clip_amount, slip_amount, customer_name, result, result_label, detail, extra
+                               FROM transactions WHERE brand IN (${pedproBrands.map(() => '?').join(',')}) AND txn_date = ? AND side = ?`).all(...pedproBrands, job.job_date, job.side)
+    .map((r) => ({ ...r, extra: J(r.extra, {}) }));
+  const old = J(job.summary, {});
+  const exportLast = old.telegram?.lastMessage || null;
+  const exportCut = exportLast && String(exportLast).slice(0, 10) === job.job_date ? String(exportLast).slice(11, 16)
+    : exportLast && String(exportLast).slice(0, 10) < job.job_date ? '00:00' : null;
+  const result = matchJob({ wallet: job.wallet, pedproIn, pedproOut, video, slips, requests, existing, exportCut });
+  db.transaction(() => {
+    db.prepare('DELETE FROM job_rows WHERE job_id = ?').run(id);
+    const insRow = db.prepare('INSERT INTO job_rows (job_id, seq, kind, data, priv) VALUES (?, ?, ?, ?, ?)');
+    for (const r of result.rows) insRow.run(id, r.seq, r.kind, JSON.stringify(r.data), JSON.stringify(r.priv));
+    const summary = {
+      ...result.summary,
+      sources: { ...result.sources, video: { ...result.sources.video, seconds: old.sources?.video?.seconds, frames: old.sources?.video?.frames, gaps: old.sources?.video?.gaps, backwards: old.sources?.video?.backwards } },
+      extras: result.extras, telegram: old.telegram || null, rematchedAt: new Date().toISOString(),
+    };
+    db.prepare("UPDATE audit_jobs SET status = 'ready', step = 'ready', progress = ?, summary = ?, error = NULL, updated_at = datetime('now','localtime') WHERE id = ?")
+      .run(JSON.stringify({ step: 'ready', done: 1, total: 1, message: 'จับคู่ใหม่แล้ว · พร้อมรีวิว' }), JSON.stringify(summary), id);
+  })();
+  return { rows: result.rows.length, match: result.summary.match, must: result.summary.must };
+}

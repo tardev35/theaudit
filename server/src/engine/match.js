@@ -63,7 +63,9 @@ export function matchJob({ wallet, pedproIn = [], pedproOut = [], video = [], sl
     const cands = S.filter((s) => !s.used && amtEq(s.amount, w.amount)).map((s) => {
       const phone = phoneEq(s.recipient_id, w.acct) || phoneEq(s.recipient_id, w.username) || (w.request && phoneEq(s.recipient_id, w.request.phone));
       return { s, phone, nm: nameSim(s.recipient_name, w.name), dt: s.t - w.t };
-    }).filter((c) => (c.phone || c.nm === 2) && c.dt > -30 && c.dt < 10).sort((a, b) => (b.phone - a.phone) || Math.abs(a.dt) - Math.abs(b.dt));
+      // staff may transfer first and press "ถอนสำเร็จ" in PEDPRO much later (seen: slip 12:15, PEDPRO 13:01): with the recipient's
+      // number matching, accept a slip up to 3 h before the success time; a name-only match keeps the tight window
+    }).filter((c) => c.dt < 10 && ((c.phone && c.dt > -180) || (c.nm === 2 && c.dt > -30))).sort((a, b) => (b.phone - a.phone) || Math.abs(a.dt) - Math.abs(b.dt));
     if (cands[0]) { cands[0].s.used = true; w.slip = cands[0].s; w.slipBy = cands[0].phone ? 'phone' : 'name'; w.name ||= cands[0].s.recipient_name || null; }
   }
   // video lines: rows with a slip first (anchor = slip time), then the rest (anchor = success time); hidden amounts last

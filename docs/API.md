@@ -348,7 +348,9 @@ normal Audit API import (`source = 'engine'`). Server modules: `server/src/engin
 - `GET /exports?date=YYYY-MM-DD&except=<jobId>` → `{ rows: [{ jobId, brand, jobDate, wallet, name, lastMessage, size, uploadedAt }] }` — exports already
   uploaded to jobs of that day ±1; `POST /jobs/:id/export/reuse { fromJobId }` hard-links that zip into this job (same response as the upload).
   One export of the whole Telegram group serves every brand of the day.
-- `POST /jobs/:id/run` (needs video + export + PEDPRO rows + topic) · `POST /jobs/:id/cancel`
+- `POST /jobs/:id/run` (needs video + export + PEDPRO rows + topic) · `POST /jobs/:id/cancel` (kills ffmpeg at once)
+- `POST /jobs/:id/rematch` — re-run only the matching step from the stored evidence (no ffmpeg / Claude): after a PEDPRO re-send or a
+  rule change. Rebuilds `job_rows` (row decisions are reset) and the summary (`rematchedAt`); returns the job plus `rematch: { rows, match, must }`
   Status: `created → queued → processing → ready → confirmed` (`failed` / `cancelled`). `progress = { step, done, total, message }`,
   steps `frames, read_frames, seams, recover, slips, match`.
 - `GET /jobs/:id/rows` → `{ rows: [{ id, seq, kind, time, done, amount, customer, acct4, slip, video, request, result, label, check, note, team, agree,
